@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+- Adopt Ember Launcher 1.5.0’s Media3 fork and per-instance mpv engine for standard and compatibility playback. Use Launcher’s native ASS rendering, AVI timing corrections, Dolby Vision conversion and startup recovery.
+- Add automatic, manual and ARC soundbar passthrough profiles, plus opt-in IEC surround output. Retain the existing page-aligned IAMF decoder and local PCM fallback for supported IAMF and MPEG-H tracks.
+- Generate seek thumbnails in the background for eligible streamed files, with separate 4K/HDR opt-in. Add centre-channel dialogue boost for decoded surround.
+- Preserve request headers and stream types from external players. Route opaque HLS and DASH links from the server response and keep progressive streams on the file path.
+- Recover from Compatibility startup failures in Automatic mode and retain the declared manifest type through core switches and background playback.
+- Fix Media3 startup error 1004 when the audio pipeline requests output before supplying its first PCM buffer.
+- Use Launcher’s bitrate-aware load controller for startup, refill and the five-second seek-back buffer. Keep reloading Player’s stream settings on prepare.
+- Use Launcher’s cinema refresh-rate matching and wait for HDMI to settle after switching modes. Estimate cadence from video timestamps when file metadata omits it, and retry with PCM if HDMI passthrough repeatedly underruns.
+- Default to the Ember playback controls and group the diagnostics HUD for TV and narrow screens. Show frame cadence, decoder drops, and buffering alongside the source and decoded HDR formats.
+- Prefer display modes with even frame repeats over 2:3 pulldown when automatic frame-rate matching is enabled.
+
 ## [1.0.0]
 
 Ember Player 1.0.0 brings the Ember Launcher palette and a simpler library to

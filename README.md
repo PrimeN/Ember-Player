@@ -45,7 +45,7 @@ are enabled when you choose to use them. See [privacy and local data](docs/priva
 
 | | What is included |
 | --- | --- |
-| **Playback** | Media3/Nextlib and mpv playback cores, automatic routing and remembered working decoder choices |
+| **Playback** | Launcher Media3 and mpv playback cores, automatic routing and remembered working decoder choices |
 | **Your library** | Continue watching, compact media shelves, saved folders, filename search, playlists, watched-state filters and grid/list views |
 | **Files and servers** | Android file picker, mounted USB, read-only FAT32 USB browsing, SMB, SFTP, WebDAV, FTP and FTPS |
 | **Sound and picture** | Track selection, passthrough, delay controls, equalizer, night listening, picture profiles, optional upscaling and tone mapping |

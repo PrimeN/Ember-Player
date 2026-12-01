@@ -118,6 +118,7 @@ object CacheManagement {
             app.ember.tv.player.DeviceThumbnails.clear()
             attempt { context.imageLoader.diskCache?.clear(); context.imageLoader.memoryCache?.clear() }
             attempt { check(CacheFiles.delete(File(context.cacheDir,"hero-art-v1"))) }
+            attempt { check(CacheFiles.delete(seekThumbnailDirectory(context))) }
         }
         if (CacheKind.METADATA in kinds) attempt { check(CacheFiles.delete(File(context.cacheDir,"discover"))) }
         if (CacheKind.NETWORK in kinds) attempt { Net.base.cache?.evictAll() }
@@ -140,11 +141,14 @@ object CacheManagement {
     suspend fun usage(context: Context): Usage = withContext(Dispatchers.IO) {
         awaitReady()
         gate.withLock { Usage(CacheKind.entries.associateWith { kind -> when (kind) {
-            CacheKind.IMAGES -> (context.imageLoader.diskCache?.size ?: 0L) + 0L + size(File(context.cacheDir,"hero-art-v1"))
+            CacheKind.IMAGES -> (context.imageLoader.diskCache?.size ?: 0L) + size(File(context.cacheDir,"hero-art-v1")) + size(seekThumbnailDirectory(context))
             CacheKind.METADATA -> size(File(root(context), kind.directory)) + size(File(context.cacheDir, "discover"))
             CacheKind.CATALOGS -> size(File(root(context), kind.directory)) + 0L
             CacheKind.NETWORK -> Net.base.cache?.size() ?: 0L
         } }) }
     }
+    private fun seekThumbnailDirectory(context: Context) =
+        File(context.cacheDir, app.ember.tv.player.nuvio.ThumbnailCache.ROOT_DIR)
+
     private fun size(file: File) = CacheFiles.size(file)
 }

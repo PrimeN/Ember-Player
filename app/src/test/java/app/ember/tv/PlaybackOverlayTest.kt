@@ -219,6 +219,55 @@ class PlaybackOverlayTest {
         assertNull(playbackEndTime(1000,0,0,1f));assertNull(playbackEndTime(1000,0,60_000,Float.NaN))
         assertEquals(Long.MAX_VALUE,playbackEndTime(Long.MAX_VALUE-100,0,60_000,1f))
     }
+    private fun withPlaybackStats() = state(PlayerInterfaces.EMBER).apply {
+        playing = true
+        stats = listOf(
+            StatsRow(StatsGroup.SOURCE, R.string.stats_server, "media.example", StatsDot.NONE),
+            StatsRow(StatsGroup.SOURCE, R.string.pl_container, "Matroska / MKV", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.ui_engine, "Standard (Media3)", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.pl_video, "3840×2160 · HEVC", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.stats_frame_rate, "23.976 fps", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.stats_hdr, "HDR10 base layer", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.stats_dv_source, "Profile 8", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.stats_decoder, "c2.amlogic.hevc.decoder", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.stats_dropped, "0 frames", StatsDot.GOOD),
+            StatsRow(StatsGroup.VIDEO, R.string.pl_display, "1920×1080 · 59.94 Hz", StatsDot.NONE),
+            StatsRow(StatsGroup.VIDEO, R.string.stats_cadence, "2:3 pulldown", StatsDot.WARN),
+            StatsRow(StatsGroup.AUDIO, R.string.pl_audio, "Dolby Digital Plus · 5.1", StatsDot.NONE),
+            StatsRow(StatsGroup.AUDIO, R.string.stats_route, "HDMI", StatsDot.NONE),
+            StatsRow(StatsGroup.AUDIO, R.string.stats_underruns, "0", StatsDot.GOOD),
+            StatsRow(StatsGroup.NETWORK, R.string.ui_buffer, "50.5 s ahead", StatsDot.GOOD),
+            StatsRow(StatsGroup.NETWORK, R.string.stats_speed, "46.9 Mbit/s", StatsDot.NONE),
+            StatsRow(StatsGroup.SYSTEM, R.string.stats_cpu, "26%", StatsDot.NONE),
+            StatsRow(StatsGroup.SYSTEM, R.string.stats_heat, "Normal", StatsDot.GOOD),
+        )
+    }
+
+    @Test fun emberHudGroupsDiagnosticsBesideEachOtherOnTv() {
+        show(withPlaybackStats())
+        val source = compose.onNodeWithText("SOURCE").fetchSemanticsNode().boundsInRoot
+        val audio = compose.onNodeWithText("AUDIO").fetchSemanticsNode().boundsInRoot
+        assertEquals(source.top, audio.top, 1f)
+        assertTrue(audio.left > source.right)
+        compose.onNodeWithText("2:3 pulldown").assertIsDisplayed()
+        compose.onNodeWithTag("player_play").assertIsFocused()
+        save("ember-playback-hud-tv")
+    }
+
+    @Test fun emberHudStacksAboveTheControlsOnNarrowScreens() {
+        val state = withPlaybackStats()
+        show(state, width = 420)
+        val source = compose.onNodeWithText("SOURCE").fetchSemanticsNode().boundsInRoot
+        val audio = compose.onNodeWithText("AUDIO").fetchSemanticsNode().boundsInRoot
+        assertEquals(source.left, audio.left, 1f)
+        assertTrue(audio.top > source.bottom)
+        assertTrue(audio.bottom < compose.onNodeWithTag("player_timeline").fetchSemanticsNode().boundsInRoot.top)
+        compose.onNodeWithText("SYSTEM").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { state.visible = false }
+        compose.onNodeWithText("SOURCE").performScrollTo().assertIsDisplayed()
+        save("ember-playback-hud-stacked")
+    }
+
     private fun save(name:String) {
         val file=java.io.File("build/reports/ui/$name.png").apply {parentFile!!.mkdirs()}
         file.outputStream().use {compose.onNodeWithTag("scene").captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}

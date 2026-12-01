@@ -25,9 +25,12 @@ internal class AudioDsp(private val rate: Int, private val channels: Int, val ef
     }
     private val compressor=NightListening.preset(effects.compression)?.let {NightCompressor(rate,it)}
     private val headroom = 10.0.pow(-effects.headroomDb(channels) / 20.0)
+    private val centre = AudioEffects.centreIndex(channels)
+    private val centreGain = 10.0.pow(effects.dialogueDb / 20.0)
     fun frame(samples: FloatArray) {
         for (c in 0 until channels) {
             var x = (if(samples[c].isFinite())samples[c] else 0f) * headroom
+            if (c == centre) x *= centreGain
             for (index in bands.indices) {
                 val b = bands[index]
                 val y = b.b0 * x + b.z1[c]
@@ -63,6 +66,8 @@ internal class AudioEffectProcessor(private val settings: AudioEffectState) : Ba
     override fun onFlush() { dsp = null; frame = FloatArray(inputAudioFormat.channelCount.coerceAtLeast(0)) }
     override fun onReset() { dsp = null; frame = FloatArray(0) }
     override fun queueInput(inputBuffer: ByteBuffer) {
+        // Media3 can pull with EMPTY_BUFFER before the processor has allocated output.
+        if (!inputBuffer.hasRemaining()) return
         val output = replaceOutputBuffer(inputBuffer.remaining())
         val effects = settings.value
         if (!effects.active) { output.put(inputBuffer); output.flip(); return }

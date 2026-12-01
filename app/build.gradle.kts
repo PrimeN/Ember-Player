@@ -3,7 +3,6 @@ import java.nio.ByteOrder
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -16,106 +15,81 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val playerMedia3Version = "1.11.1"
+val playerMedia3Version = "1.8.0"
 val useMavenCentralMirror = providers.gradleProperty("useMavenCentralMirror").orNull == "true"
 val includePerformanceTests = providers.gradleProperty("includePerformanceTests").orNull == "true"
 val profileAbi = providers.gradleProperty("profileAbi").orElse("x86_64").get()
 require(profileAbi in setOf("x86_64", "arm64-v8a", "armeabi-v7a"))
 
-/** The two engines ship independent FFmpeg bundles. Rename libmpv's private ELF dependencies
- * and its JNI loader strings without changing symbols, byte offsets or JNI class names.
- * Never use packaging pickFirst for these libraries: that would break one engine.
- */
+/** Disable native mpv event logs that could contain authenticated stream URLs. */
 @org.gradle.api.tasks.CacheableTask
-abstract class IsolateMpvNative : DefaultTask() {
+abstract class PrepareLauncherMpv : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
     abstract val upstream: org.gradle.api.file.RegularFileProperty
-    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val filters: org.gradle.api.file.DirectoryProperty
     @get:OutputFile abstract val output: org.gradle.api.file.RegularFileProperty
-    private val names = linkedMapOf(
-        "libavcodec.so" to "libemcodec.so", "libavutil.so" to "libemutil.so",
-        "libavformat.so" to "libemformat.so", "libavfilter.so" to "libemfilter.so",
-        "libavdevice.so" to "libemdevice.so", "libswresample.so" to "libemresample.so",
-        "libswscale.so" to "libemscale.so", "libmpv.so" to "libemv.so", "libplayer.so" to "libemplay.so",
-    )
-    private fun renameNative(bytes: ByteArray, loader:Boolean): ByteArray {
-        if(loader) {
-            // Upstream's verbose JNI logger includes arbitrary URLs/headers in mpv messages.
-            // Keep the prefix/level but suppress the message text (same-size format literal).
-            val original="[%s:%s] %s\u0000".toByteArray();val redacted="[%s:%s] **\u0000".toByteArray()
-            var changed=0
-            for(i in 0..bytes.size-original.size)if(original.indices.all {bytes[i+it]==original[it]}) {redacted.copyInto(bytes,i);changed++}
-            require(changed==1) {"Native log format changed; review privacy patch."}
+
+    @TaskAction fun prepare() {
+        val source = upstream.get().asFile
+        require(MessageDigest.getInstance("SHA-256").digest(source.readBytes())
+            .joinToString("") { "%02x".format(it) } ==
+            "4436e94ed57bf67406c5442569ac513a0e3efc1bb99b71260d7b33d780be8044") {
+            "Unexpected Launcher libmpv AAR. Review its ABI and native logging before upgrading."
         }
-        names.forEach { (old,new) ->
-            val a=(old+'\u0000').toByteArray(Charsets.US_ASCII);val b=(new+'\u0000').toByteArray(Charsets.US_ASCII)
-            require(a.size==b.size)
-            for(i in 0..bytes.size-a.size) if(a.indices.all { bytes[i+it]==a[it] }) b.copyInto(bytes,i)
-        }
-        return bytes
-    }
-    private fun loaderClass(bytes:ByteArray):ByteArray {
-        val view=ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        require(view.int==0xCAFEBABE.toInt());view.position(8);val count=view.short.toInt() and 65535
-        var slot=1;var changed=0
-        while(slot<count) {
-            when(val tag=view.get().toInt() and 255) {
-                1 -> {val length=view.short.toInt() and 65535;val position=view.position();val data=ByteArray(length);view.get(data)
-                    val replacement=when(String(data,Charsets.UTF_8)){"mpv"->"emv";"player"->"emplay";else->null}
-                    if(replacement!=null) {require(replacement.length==length);replacement.toByteArray().copyInto(bytes,position);changed++}}
-                3,4,9,10,11,12,17,18 -> view.position(view.position()+4)
-                5,6 -> {view.position(view.position()+8);slot++}
-                7,8,16,19,20 -> view.position(view.position()+2)
-                15 -> view.position(view.position()+3)
-                else -> error("Unknown class constant tag $tag")
-            };slot++
-        }
-        require(changed==2) { "Upstream native loader changed; review isolation before upgrading." }
-        return bytes
-    }
-    private fun classes(bytes:ByteArray):ByteArray {
-        val out=ByteArrayOutputStream()
-        ZipInputStream(bytes.inputStream()).use { input -> ZipOutputStream(out).use { zip ->
-            while(true) {val entry=input.nextEntry?:break;val data=input.readBytes()
-                zip.putNextEntry(ZipEntry(entry.name).apply { time=0L })
-                zip.write(if(entry.name=="dev/jdtech/mpv/MPVLib.class")loaderClass(data) else data);zip.closeEntry()
+        val target = output.get().asFile
+        target.parentFile.mkdirs()
+        val format = "[%s:%s] %s".toByteArray()
+        ZipFile(source).use { input ->
+            ZipOutputStream(target.outputStream()).use { out ->
+                input.entries().asSequence().forEach { entry ->
+                    val bytes = input.getInputStream(entry).use { it.readBytes() }
+                    if (entry.name.endsWith("/libplayer.so")) {
+                        var matches = 0
+                        for (i in 0 until (bytes.size - format.size)) {
+                            if (bytes[i] == format[0] && bytes[i + format.size] == 0.toByte() &&
+                                format.indices.all { offset -> bytes[i + offset] == format[offset] }) {
+                                bytes[i + format.size - 2] = '*'.code.toByte()
+                                bytes[i + format.size - 1] = '*'.code.toByte()
+                                matches++
+                            }
+                        }
+                        require(matches == 1) { "Unexpected native log format in ${entry.name}" }
+                    }
+                    out.putNextEntry(ZipEntry(entry.name).apply { time = 0L })
+                    out.write(bytes)
+                    out.closeEntry()
+                }
             }
-        } };return out.toByteArray()
-    }
-    @TaskAction fun isolate() {
-        val original=upstream.get().asFile
-        val digest=MessageDigest.getInstance("SHA-256").digest(original.readBytes()).joinToString(""){"%02x".format(it)}
-        require(digest=="20fd972e70d8e73bf8900d911f3ae0eeae354606baeb0fe58caa1a6380e196aa") { "Unexpected libmpv artifact; review dependency before building." }
-        val filterRoot=filters.get().asFile
-        val hashes=Properties().apply {filterRoot.resolve("checksums.properties").inputStream().use {load(it)}}
-        val replaced=mutableSetOf<String>()
-        val target=output.get().asFile;target.parentFile.mkdirs()
-        ZipFile(original).use { source -> ZipOutputStream(target.outputStream()).use { zip ->
-            source.entries().asSequence().forEach { entry ->
-                if(entry.name.startsWith("jni/") && entry.name.split('/').getOrNull(1) !in setOf("arm64-v8a","armeabi-v7a"))return@forEach
-                val data=if(entry.name.startsWith("jni/") && entry.name.endsWith("/libavfilter.so")) {
-                    val abi=entry.name.split('/')[1]
-                    val replacement=filterRoot.resolve("$abi/libavfilter.so").readBytes()
-                    val sha=MessageDigest.getInstance("SHA-256").digest(replacement).joinToString(""){"%02x".format(it)}
-                    require(sha==hashes.getProperty("$abi.sha256")) {"Native filter checksum mismatch for $abi"}
-                    replaced+=abi
-                    replacement
-                } else source.getInputStream(entry).use { it.readBytes() }
-                val name=if(entry.name.startsWith("jni/"))entry.name.substringBeforeLast('/')+'/'+(names[entry.name.substringAfterLast('/')]?:entry.name.substringAfterLast('/')) else entry.name
-                zip.putNextEntry(ZipEntry(name).apply { time=0L })
-                zip.write(when {name=="classes.jar"->classes(data);name.startsWith("jni/")&&name.endsWith(".so")->renameNative(data,name.endsWith("/libemplay.so"));else->data});zip.closeEntry()
-            }
-        } }
-        require(replaced==setOf("arm64-v8a","armeabi-v7a")) {"Missing native filter ABI: $replaced"}
+        }
     }
 }
-val mpvUpstream by configurations.creating { isCanBeConsumed=false;isTransitive=false }
-val isolateMpvNative by tasks.registering(IsolateMpvNative::class) {
-    upstream.set(layout.file(provider { mpvUpstream.singleFile }))
-    filters.set(layout.projectDirectory.dir("native/ffmpeg-filters"))
-    output.set(layout.buildDirectory.file("isolated-mpv/libmpv-1.1.0.aar"))
+
+val launcherMpvUpstream by configurations.creating { isCanBeConsumed = false; isTransitive = false }
+val prepareLauncherMpv by tasks.registering(PrepareLauncherMpv::class) {
+    upstream.set(layout.file(provider { launcherMpvUpstream.singleFile }))
+    output.set(layout.buildDirectory.file("launcher-mpv/mpv-android-lib-0.2.2.aar"))
 }
+val verifyLauncherPlayback by tasks.registering {
+    val checksums = layout.projectDirectory.file("libs/checksums.sha256")
+    inputs.file(checksums)
+    inputs.files(fileTree("libs") { include("*.aar") }, fileTree("native/libdovi"))
+    doLast {
+        val declared = checksums.asFile.readLines().associate { line ->
+            val (sha, path) = line.split("  ", limit = 2)
+            path to sha
+        }
+        require(declared.keys == inputs.files.files.filter { it != checksums.asFile && it.isFile }
+            .map { it.relativeTo(projectDir).invariantSeparatorsPath }.toSet()) {
+            "Playback artifact inventory changed. Review and update the checksums."
+        }
+        for ((path, sha) in declared) {
+            val bytes = file(path).readBytes()
+            require(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == sha) {
+                "Playback artifact checksum mismatch: $path"
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyLauncherPlayback) }
 
 /** Android has no java.rmi. Preserve RPC parsing failures through Ember's IOException
  * subtype, retaining both upstream constructor signatures and all protocol bytecode.
@@ -241,9 +215,20 @@ tasks.named("preBuild"){dependsOn(verifyHdrSurface)}
 
 android {
     namespace = "app.ember.tv"
+    ndkVersion = "29.0.14206865"
+    externalNativeBuild { cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
+    } }
+    packaging { jniLibs { pickFirsts += "lib/*/libc++_shared.so" } }
     compileSdk = 37
     defaultConfig {
         applicationId = "app.ember.player"
+        externalNativeBuild {
+            cmake {
+                arguments("-DDOVI_ENABLE_LIBDOVI=ON", "-DDOVI_LIBDOVI_PREBUILT_ROOT=${file("native/libdovi").invariantSeparatorsPath}")
+            }
+        }
         minSdk = 29
         targetSdk = 36
         versionCode = 1000
@@ -308,9 +293,17 @@ android {
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
+configurations.configureEach {
+    for (module in listOf("media3-common", "media3-datasource", "media3-datasource-okhttp",
+        "media3-exoplayer", "media3-exoplayer-hls", "media3-extractor")) {
+        exclude(group = "androidx.media3", module = module)
+    }
+}
+
 dependencies {
-    mpvUpstream("dev.jdtech.mpv:libmpv:1.1.0@aar")
-    implementation(files(isolateMpvNative.flatMap { it.output }))
+    launcherMpvUpstream("io.github.abdallahmehiz:mpv-android-lib-android:0.2.2")
+    implementation(files(prepareLauncherMpv.flatMap { it.output }))
+    implementation("org.jetbrains.kotlinx:atomicfu-jvm:0.27.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.activity:activity-compose:1.13.0")
@@ -327,21 +320,21 @@ dependencies {
     // Compose 1.12's BOM no longer lists the icon libraries, so the last release is named here.
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
 
-    // Built-in Media3 playback engine
-    implementation("androidx.media3:media3-exoplayer:$playerMedia3Version")
-    implementation("androidx.media3:media3-exoplayer-hls:$playerMedia3Version")
+    // Launcher’s Media3 fork supplies the core modules and native decoders.
+    implementation(fileTree("libs") { include("*.aar") })
+    implementation("androidx.media3:media3-effect:$playerMedia3Version")
+    implementation("androidx.media3:media3-container:$playerMedia3Version")
+    implementation("androidx.media3:media3-database:$playerMedia3Version")
+    implementation("androidx.media3:media3-decoder:$playerMedia3Version")
+    implementation("com.google.guava:guava:33.3.1-android")
     implementation("androidx.media3:media3-exoplayer-dash:$playerMedia3Version")
     implementation("androidx.media3:media3-exoplayer-rtsp:$playerMedia3Version")
     implementation("androidx.media3:media3-exoplayer-smoothstreaming:$playerMedia3Version")
     implementation("androidx.media3:media3-ui:$playerMedia3Version")
     implementation("androidx.media3:media3-session:$playerMedia3Version")
     implementation("androidx.media3:media3-transformer:$playerMedia3Version")
-    implementation("androidx.media3:media3-inspector:$playerMedia3Version")
     implementation("net.zetetic:sqlcipher-android:4.20.0")
     implementation("androidx.sqlite:sqlite:2.7.1")
-    // FFmpeg audio decoders from Nextlib (TrueHD, DTS/DTS-HD core, AC3, E-AC3, FLAC, ALAC, MP3, AAC,
-    // Opus, Vorbis), plus software video recovery through Nextlib DecoderManager.
-    implementation("io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.19.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil:2.7.0") // ImageView loading for the screensaver
     implementation("io.coil-kt:coil-gif:2.7.0") // animated collection covers

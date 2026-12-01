@@ -132,10 +132,10 @@ class BackgroundAudioServiceTest {
             val session=controller.get().sessions.single()
             val library=BackgroundLibrary(context) {emptyList()}
             fun info(uid:Int,trusted:Boolean)=androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(
-                "controller.example",123,uid,1,1,trusted,android.os.Bundle.EMPTY,true)
-            assertFalse(library.onConnectAsync(session,info(android.os.Process.myUid()+100,false)).get().isAccepted)
-            assertTrue(library.onConnectAsync(session,info(android.os.Process.myUid()+100,true)).get().isAccepted)
-            assertTrue(library.onConnectAsync(session,info(android.os.Process.myUid(),false)).get().isAccepted)
+                "controller.example",123,uid,1,1,trusted,android.os.Bundle.EMPTY)
+            assertFalse(library.onConnect(session,info(android.os.Process.myUid()+100,false)).isAccepted)
+            assertTrue(library.onConnect(session,info(android.os.Process.myUid()+100,true)).isAccepted)
+            assertTrue(library.onConnect(session,info(android.os.Process.myUid(),false)).isAccepted)
         }finally {controller.destroy()}
     }
     @Test fun verifiedCarControllersGetPlaybackAndLibraryCommandsWithoutNotificationAccess() {
@@ -146,12 +146,12 @@ class BackgroundAudioServiceTest {
             val packages=listOf("com.google.android.projection.gearhead","com.android.car.media","com.android.car.carlauncher")
             for(name in packages) {
                 val info=carController(name)
-                val result=library.onConnectAsync(session,info).get()
+                val result=library.onConnect(session,info)
                 assertTrue(name,result.isAccepted)
                 assertTrue(name,result.availablePlayerCommands.contains(Player.COMMAND_PLAY_PAUSE))
                 assertTrue(name,result.availablePlayerCommands.contains(Player.COMMAND_SET_MEDIA_ITEM))
                 assertTrue(name,result.availableSessionCommands.contains(androidx.media3.session.SessionCommand.COMMAND_CODE_LIBRARY_SEARCH))
-                assertFalse(name,library.onConnectAsync(session,carController(name,verified=false)).get().isAccepted)
+                assertFalse(name,library.onConnect(session,carController(name,verified=false,uid=android.os.Process.myUid()+101)).isAccepted)
             }
         }finally {controller.destroy()}
     }
@@ -167,9 +167,9 @@ class BackgroundAudioServiceTest {
                 applicationInfo=android.content.pm.ApplicationInfo().apply {packageName=name;this.uid=uid}
             }
             shadowOf(context.packageManager).installPackage(info)
-            assertTrue(library.onConnectAsync(session,carController(name,verified=false,uid=uid)).get().isAccepted)
-            assertFalse(library.onConnectAsync(session,carController(name,verified=false,uid=uid+1)).get().isAccepted)
-            assertFalse(library.onConnectAsync(session,carController("controller.example",uid=uid)).get().isAccepted)
+            assertTrue(library.onConnect(session,carController(name,verified=false,uid=uid)).isAccepted)
+            assertFalse(library.onConnect(session,carController(name,verified=false,uid=uid+1)).isAccepted)
+            assertFalse(library.onConnect(session,carController("controller.example",uid=uid)).isAccepted)
         }finally {controller.destroy()}
     }
     @Test fun anUntrustedAutoControllerCanResolveAVoiceSearchAndPlayOnlyAnExistingQueueItem() {
@@ -183,7 +183,7 @@ class BackgroundAudioServiceTest {
             val session=controller.get().sessions.single();val player=session.player
             val library=BackgroundLibrary(context) {(0 until player.mediaItemCount).map(player::getMediaItemAt)}
             val auto=carController("com.google.android.projection.gearhead")
-            assertTrue(library.onConnectAsync(session,auto).get().isAccepted)
+            assertTrue(library.onConnect(session,auto).isAccepted)
             val voice=MediaItem.Builder().setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery("SECOND").build()).build()
             val resolved=library.onAddMediaItems(session,auto,listOf(voice)).get()
             player.setMediaItems(resolved,0,C.TIME_UNSET);player.play()
@@ -196,8 +196,18 @@ class BackgroundAudioServiceTest {
             }catch(_:java.util.concurrent.ExecutionException){}
         }finally {controller.destroy()}
     }
-    private fun carController(name:String,verified:Boolean=true,uid:Int=android.os.Process.myUid()+100)=
-        androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(name,123,uid,1,1,false,android.os.Bundle.EMPTY,verified)
+    private fun carController(name: String, verified: Boolean = true, uid: Int = android.os.Process.myUid() + 100): androidx.media3.session.MediaSession.ControllerInfo {
+        if (verified) {
+            val info = android.content.pm.PackageInfo().apply {
+                packageName = name
+                applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = name; this.uid = uid }
+            }
+            shadowOf(context.packageManager).installPackage(info)
+        }
+        return androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            name, 123, uid, 1, 1, false, android.os.Bundle.EMPTY
+        )
+    }
     @Test fun replacingTheNotificationDoesNotRetargetItsOldPendingIntents() {
         val first=request();val firstId=BackgroundAudioService.stage(context,first);val firstController=service(firstId)
         BackgroundAudioService.commit(firstId,first)

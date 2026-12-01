@@ -162,8 +162,14 @@ class BackgroundAudioService:MediaLibraryService(),Player.Listener {
         pickedAudio=false
         restoreTrack=false
         usbWatch?.close();usbWatch=UsbMedia.watch(this,media.uri){stopPlayback()}
-        source=EngineSource(listOf(media.uri),media.title,media.key,headers=request.source.headers,
-            audioLanguages=request.source.audioLanguages,filename=media.title)
+        val original = request.source
+        val external = original.externalHttp && media.uri == original.urls.firstOrNull()
+        source=EngineSource(
+            listOf(media.uri), media.title, media.key,
+            headers = if (!original.externalHttp || external) original.headers else emptyMap(),
+            audioLanguages = original.audioLanguages, filename = media.title,
+            mimeType = original.mimeType.takeIf { external }, externalHttp = external,
+        )
         val at=PositionStore(this,request.scope).resume(media.key)?.first ?: 0
         audio?.load(source!!,at)
         loadArtwork()
@@ -231,10 +237,9 @@ class BackgroundAudioService:MediaLibraryService(),Player.Listener {
         delegate.setSmallIcon(R.drawable.ic_player_notification)
         fun privateNotification(value:MediaNotification):MediaNotification {value.notification.visibility=Notification.VISIBILITY_PRIVATE;return value}
         setMediaNotificationProvider(object:MediaNotification.Provider {
-            override fun getNotificationChannelInfo()=delegate.notificationChannelInfo
             override fun createNotification(mediaSession:MediaSession,mediaButtonPreferences:com.google.common.collect.ImmutableList<CommandButton>,actionFactory:MediaNotification.ActionFactory,onNotificationChangedCallback:MediaNotification.Provider.Callback):MediaNotification {
                 val actions=object:MediaNotification.ActionFactory by actionFactory {
-                    override fun createMediaActionPendingIntent(mediaSession:MediaSession,command:Int):PendingIntent=control(when(command){
+                    fun createMediaActionPendingIntent(mediaSession:MediaSession,command:Int):PendingIntent=control(when(command){
                         Player.COMMAND_SEEK_TO_NEXT,Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM->ACTION_NEXT
                         Player.COMMAND_SEEK_TO_PREVIOUS,Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM->ACTION_PREVIOUS
                         Player.COMMAND_STOP->ACTION_STOP
@@ -354,6 +359,8 @@ class ResumeBackgroundAudioActivity:androidx.activity.ComponentActivity() {
                 .putExtra(BackgroundAudioService.FORCE_EDITION,request.source.edition ?: -1)
                 .putExtra(PlayerActivity.EXTRA_AUDIO_URL,request.source.audio)
                 .putExtra(PlayRequest.EXTRA_RELEASE,request.source.filename)
+                .putExtra(PlayRequest.EXTRA_EXTERNAL_HTTP, request.source.externalHttp)
+                .putExtra(PlayRequest.EXTRA_STREAM_MIME, request.source.mimeType)
                 .putExtra(PlayRequest.EXTRA_HEADER_NAMES,request.source.headers.keys.toTypedArray())
                 .putExtra(PlayRequest.EXTRA_HEADER_VALUES,request.source.headers.values.toTypedArray())
                 .putExtra(BackgroundAudioService.FORCE_TRACK,request.audioTrack?.bundle())

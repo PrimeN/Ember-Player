@@ -105,7 +105,7 @@ internal fun StreamingControls(s: ControlsState, a: ControlsActions) {
             // Bottom: play, elapsed, progress, total; then the choices and menus.
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 56.dp, end = 56.dp, bottom = 34.dp)) {
                 if (s.seekPreview >= 0f && s.duration > 0) {
-                    s.localUri?.let { LocalSeekPreview(it, (s.seekPreview * s.duration).toLong()) }
+                    SeekPreviewFrame(s, (s.seekPreview * s.duration).toLong())
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     StreamingIcon(if (s.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (s.playing) uiResources.getString(R.string.ui_pause) else uiResources.getString(R.string.ui_play), null,

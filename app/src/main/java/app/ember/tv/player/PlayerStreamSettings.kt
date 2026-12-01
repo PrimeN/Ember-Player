@@ -5,7 +5,6 @@ import app.ember.tv.R
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerActivity.editStreamSettings() {
     fun store(value:PlaybackConfig){config=value;prefs.playbackConfig=config
-        val p=value.stream.normalized();httpFactory.setConnectTimeoutMs(p.connectSeconds*1000).setReadTimeoutMs(p.readSeconds*1000)
         playbackEngine?.compatibility?.buffering(config);changed();editStreamSettings()}
     val p=config.stream.normalized()
     val presets=listOf("normal" to R.string.ui_normal,"large" to R.string.ui_large,"huge" to R.string.ui_huge)

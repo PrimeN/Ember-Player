@@ -30,7 +30,7 @@ class Prefs(context:Context) {
         get()=decoded("subtitleConfig",SubtitleConfig(stremioOpenSubs=false))
         set(value)=put("subtitleConfig",value)
     var playbackConfig:PlaybackConfig
-        get()=decoded("playbackConfig",PlaybackConfig(playerInterface="modern"))
+        get()=decoded("playbackConfig",PlaybackConfig(playerInterface=app.ember.tv.player.PlayerInterfaces.EMBER))
         set(value)=put("playbackConfig",value)
     var subtitlePresets:List<app.ember.tv.player.SubtitleStylePreset>
         get()=decoded("subtitlePresets",emptyList())

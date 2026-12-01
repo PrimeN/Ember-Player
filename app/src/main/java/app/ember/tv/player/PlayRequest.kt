@@ -5,6 +5,8 @@ import android.content.Intent
 /** Internal playback extras; exported requests are sanitized by OpenMediaActivity. */
 internal object PlayRequest {
     const val EXTRA_URL = "url"
+    const val EXTRA_EXTERNAL_HTTP = "externalHttp"
+    const val EXTRA_STREAM_MIME = "streamMime"
     const val EXTRA_HEADER_NAMES = "headerNames"
     const val EXTRA_HEADER_VALUES = "headerValues"
     const val EXTRA_START_OVER = "startOver"

@@ -4,6 +4,7 @@ import app.ember.tv.R
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.Toast
+import android.view.View
 import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -15,7 +16,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
@@ -25,8 +25,6 @@ import app.ember.tv.player.PlaybackItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
-import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleSpeed
 
 @OptIn(UnstableApi::class)
 internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
@@ -37,6 +35,7 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
     queueId=intent.getStringExtra("ember.fileQueue");fileQueue=MediaQueues.get(queueId)
     if(queueId!=null&&fileQueue==null){Toast.makeText(this,resources.getString(R.string.ui_reopen_your_media_files_to_restore_this_queue),Toast.LENGTH_LONG).show();finish();return}
 
+    externalHttp = intent.getBooleanExtra(PlayRequest.EXTRA_EXTERNAL_HTTP, false)
     applyStreamHeaders(PlayRequest.headers(intent))
     audioUrl = intent.getStringExtra(PlayerActivity.EXTRA_AUDIO_URL)
     val url = intent.getStringExtra(PlayRequest.EXTRA_URL)
@@ -93,7 +92,6 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
         setScrubberColor(accentArgb)
     }
     styleNativeIcons(view)
-    controls.localUri=url?.takeIf {fileQueue!=null&&it.startsWith("content://")}
     controls.details = null
     refreshControlsTitle()
     setContentView(buildLayout())
@@ -116,7 +114,6 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
     )
 
     // Media links can redirect and high-bitrate sources may need longer timeouts.
-    val http = httpFactory
     audioDelay.us = config.audioDelayMs * 1000L
     // Dolby Vision only where the screen shows it; projectors and most TVs without it get the HDR10 picture.
     codecs.dvAsHevc = when (config.dolbyVision) {
@@ -124,20 +121,34 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
         "always" -> false
         else -> !Playback.screenHasDolbyVision(this)
     }
-    val standard = ExoPlayer.Builder(this, Playback.Renderers(this, config, audioDelay, codecs, decoderManager, audioEffectState, nativeSubtitles = true))
+    val captions = prefs.subtitleConfig
+    val ass = if (authoredAssEnabled(captions.authoredStyles, captions.systemStyle) && nativeAssAvailable()) {
+        com.nuvio.tv.libass.media.AssHandler()
+    } else null
+    assHandler = ass
+    val renderers = Playback.Renderers(this, config, audioDelay, codecs, decoderManager, audioEffectState, nativeSubtitles = ass != null)
+    val standard = ExoPlayer.Builder(this, if (ass == null) renderers else assRenderers(ass, renderers))
         .setTrackSelector(trackSelector)
         .setLoadControl(Playback.loadControl(config, this){config})
         .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
-        .setMediaSourceFactory(mediaSourceFactory(DefaultDataSource.Factory(this, http)))
+        .setMediaSourceFactory(mediaSourceFactory(streamDataSources()))
         .setVideoChangeFrameRateStrategy(
             if (config.frameRate == "seamless") C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
             else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF,
         )
         .build()
 
+    statsAudioSink = renderers.playbackAudioSink
     playbackEngine=PlaybackEngine(this,standard,{renderConfig().copy(passthrough=config.passthrough&&!codecs.pcm)},
         recoveryAllowed={userVideoMode==null && userAudioMode==null}, recovery = decoderRecovery) { compatible ->
+        view.findViewById<android.view.ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)?.let { frame ->
+            for (index in 0 until frame.childCount) {
+                val child = frame.getChildAt(index)
+                if (child is com.nuvio.tv.libass.media.widget.AssSubtitleSurfaceView)
+                    child.visibility = if (compatible) View.GONE else View.VISIBLE
+            }
+        }
         pictureBypassed=false;pictureSignature=null;pictureEffectsActive=false
         videoDecoder=if(compatible)resources.getString(R.string.ui_compatibility_engine) else null
         standardAudioTrack = null
@@ -189,7 +200,24 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
     // Renderer priority already implements "prefer software". Forcing FFmpeg here
     // disables MPEG-H and device-only formats such as AC-4 in Nextlib's controller.
 
-    p.setVideoFrameMetadataListener { _, _, _, output ->
+    if (ass != null) {
+        ass.init(standard)
+        view.findViewById<android.view.ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)?.let { attachAssOverlay(ass, it) }
+    }
+    val assFrames = ass?.frameListener()
+    p.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, format, output ->
+        assFrames?.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, output)
+        if (!format.frameRate.isFinite() || format.frameRate <= 0f) {
+            val cadence = frameCadence
+            cadence.sample(presentationTimeUs)?.let { fps ->
+                handler.post {
+                    if (player === p && frameCadence === cadence) {
+                        measuredFrameRate = fps
+                        matchDisplayMode(p, format, fps)
+                    }
+                }
+            }
+        }
         if (!hdr10PlusMetadata && output?.containsKey("hdr10-plus-info") == true)
             hdr10PlusMetadata = runCatching { output.getByteBuffer("hdr10-plus-info")?.hasRemaining() == true }.getOrDefault(false)
         if (animateAssOverlay) {
@@ -197,11 +225,17 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
             handler.post(subtitleVideoFrame)
         }
     }
+    p.addListener(nuvioGuardListener())
     p.addAnalyticsListener(object : AnalyticsListener {
         override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
             hdr10PlusMetadata = false
             val visit=playbackVisit
-            handler.post {if(player===p && playbackVisit==visit)applyPictureEnhancement(format)}
+            handler.post {
+                if (player === p && playbackVisit == visit) {
+                    matchDisplayMode(p, format)
+                    applyPictureEnhancement(format)
+                }
+            }
             playbackEngine?.restartQualityWindow()
             decoderLearned = false
         }
@@ -211,10 +245,39 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
             decoderLearned = false
         }
 
+        private val underruns = ArrayDeque<Long>()
+
         override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
             if (playbackEngine?.compatibility != null) return
+            underruns.clear()
             standardAudioTrack = audioTrackConfig
             updateSoundLabel()
+        }
+
+        override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+            if (player !== p || playbackEngine?.compatibility != null || !p.playWhenReady) return
+            audioUnderruns++
+            if (codecs.pcm) return
+            val output = standardAudioTrack?.takeUnless { it.offload } ?: return
+            val id = PassthroughHealth.id(output.encoding) ?: return
+            if (id in codecs.blockedPassthrough) return
+            val now = eventTime.realtimeMs
+            underruns.addLast(now)
+            while (underruns.isNotEmpty() && now - underruns.first() > PassthroughHealth.UNDERRUN_WINDOW_MS) {
+                underruns.removeFirst()
+            }
+            if (underruns.size >= PassthroughHealth.UNDERRUN_STORM) {
+                underruns.clear()
+                if (PassthroughHealth.record(this@createPlayer, id)) {
+                    codecs.blockedPassthrough = codecs.blockedPassthrough + id
+                }
+                val visit = playbackVisit
+                handler.post {
+                    if (player === p && playbackVisit == visit && standardAudioTrack == output && p.playWhenReady) {
+                        recover(PlaybackException(null, null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED))
+                    }
+                }
+            }
         }
 
         override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
@@ -237,6 +300,18 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
         override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
             bandwidth = bitrateEstimate
             if (totalLoadTimeMs > 0) loadSpeed = totalBytesLoaded * 8_000 / totalLoadTimeMs
+        }
+
+        override fun onLoadError(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+            error: java.io.IOException,
+            wasCanceled: Boolean,
+        ) {
+            val type = mediaLoadData.dataType
+            if (player === p && playbackEngine?.compatibility == null &&
+                (type == C.DATA_TYPE_MEDIA || type == C.DATA_TYPE_MANIFEST)) streamLoadErrors++
         }
 
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -345,19 +420,13 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
         override fun onPlayerError(error: PlaybackException) {
             if(recoverPicture(error))return
 
-            // A network stream behind its live window jumps back to the current position.
-            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                p.seekToDefaultPosition()
-                p.prepare()
-                return
-            }
-            // A link with no extension that is not a file ExoPlayer knows: try it once as HLS.
-            if (!triedAsHls && playbackEngine?.compatibility == null && audioUrl == null &&
-                PlaybackErrors.mayBeHls(error.errorCode, currentUrl)) {
-                triedAsHls = true
-                p.currentMediaItem?.buildUpon()?.setMimeType(MimeTypes.APPLICATION_M3U8)?.build()?.let {
-                    val position = p.currentPosition
-                    p.setMediaItem(it, position)
+            val manifest = manifestHint?.mimeType
+            if (!triedAdaptiveManifest && manifest != null && playbackEngine?.compatibility == null &&
+                audioUrl == null && PlaybackErrors.malformedContainer(error.errorCode)) {
+                p.currentMediaItem?.buildUpon()?.setMimeType(manifest)?.build()?.let { media ->
+                    triedAdaptiveManifest = true
+                    playbackEngine?.recordManifestMime(manifest)
+                    p.setMediaSource(mediaSourceFactory(streamDataSources(currentUrl)).createMediaSource(media), p.currentPosition)
                     p.prepare()
                     return
                 }
@@ -366,6 +435,7 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
             PlaybackFailureClassifier.failedVideoDecoder(error)?.let { (format, name) ->
                 codecs.decoderHealth?.forget(format, name)
             }
+            if (nuvioRecover(error)) return
             if (recover(error)) return
             if(playbackEngine?.recover(error)==true)return
             Toast.makeText(
@@ -373,7 +443,7 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
                 getString(
                     R.string.pl_source_cannot_play,
                     getString(PlaybackErrors.message(error.errorCode)),
-                ),
+                ).let { if (app.ember.tv.BuildConfig.DEBUG) "$it [${error.errorCode}]" else it },
                 Toast.LENGTH_LONG,
             ).show()
             finish()

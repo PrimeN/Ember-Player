@@ -4,10 +4,16 @@ import app.ember.tv.R
 import android.view.View
 import android.widget.Button
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import app.ember.tv.player.nuvio.FrameRateUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.util.Locale
-import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
 
 // PlayerActivity's skip-intro markers, sound timing, info panel and subtitle panel.
 /** Reset per-title chapter markers and pending metadata. */
@@ -103,16 +109,71 @@ internal fun PlayerActivity.updateSoundLabel() {
     soundLabel.text = if (ms != config.outputDelay(bluetoothOutput)) getString(R.string.pl_label_pair, timing, getString(R.string.pl_this_video_only)) else timing
 }
 
-/** Switches the display to a refresh rate (and optionally resolution) that fits the video, once per title. */
-@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
-internal fun PlayerActivity.matchDisplayMode(p: ExoPlayer) {
-    val seamless=config.frameRate=="seamless" && playbackEngine?.compatibility!=null
-    if ((config.frameRate != "always" && !seamless) || modeApplied) return
-    val f = p.videoFormat ?: return
+/** Match cinema cadence once a valid video rate is known, allowing the HDMI link to settle. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlayerActivity.matchDisplayMode(p: ExoPlayer, format: Format? = p.videoFormat, measuredRate: Float? = null) {
+    val seamless = config.frameRate == "seamless" && playbackEngine?.compatibility != null
+    if ((config.frameRate != "always" && !seamless) || modeApplied || displaySettle?.isActive == true) return
+    val video = format ?: return
+    val fps = FrameRateUtils.snapToStandardRate(measuredRate ?: video.frameRate)
+    // Some files only expose frame timing once decoding begins.
+    if (!fps.isFinite() || fps < 20f) return
+    val display = window.decorView.display ?: return
+    val mode = if (seamless) Playback.modeFor(display, fps, video.width, video.height, false, true) else null
     modeApplied = true
-    val display = if (android.os.Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
-    display ?: return
-    Playback.applyMode(this, Playback.modeFor(display, f.frameRate, f.width, f.height, config.matchResolution && !seamless,seamless))
+    if (seamless && mode == null) return
+    val visit = playbackVisit
+    val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+        val position = p.currentPosition
+        val wasReady = resumed && p.playbackState == Player.STATE_READY && p.isCurrentMediaItemSeekable
+        var requestedAt: Long? = null
+        val beforeSwitch = {
+            if (preferredModeBeforePlayback == null) preferredModeBeforePlayback = window.attributes.preferredDisplayModeId
+            requestedAt = android.os.SystemClock.elapsedRealtime()
+            displayWasPlaying = p.playWhenReady
+            if (displayWasPlaying) p.playWhenReady = false
+        }
+        try {
+            if (seamless) {
+                beforeSwitch()
+                Playback.applyMode(this@matchDisplayMode, mode)
+            } else {
+                FrameRateUtils.matchFrameRateAndWait(this@matchDisplayMode, fps, video.width, video.height,
+                    config.matchResolution, beforeSwitch)
+            }
+            requestedAt?.let { DisplaySettle.await(this@matchDisplayMode, it) }
+            if (requestedAt != null && wasReady && player === p && playbackVisit == visit && displayWasPlaying) p.seekTo(position)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: RuntimeException) {
+            android.util.Log.w("EmberDisplay", "Display mode selection failed: ${failure.javaClass.simpleName}")
+        } finally {
+            if (displaySettle === coroutineContext[Job]) {
+                val resume = displayWasPlaying
+                displayWasPlaying = false
+                if (player === p && playbackVisit == visit && resume && !isFinishing) p.playWhenReady = true
+            }
+        }
+    }
+    displaySettle = job
+    job.start()
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlayerActivity.cancelDisplayMatch(restorePlayback: Boolean) {
+    val resume = restorePlayback && displayWasPlaying
+    displayWasPlaying = false
+    displaySettle?.cancel()
+    displaySettle = null
+    if (resume) player?.playWhenReady = true
+}
+
+internal fun PlayerActivity.restoreDisplayPreference() {
+    preferredModeBeforePlayback?.let { previous ->
+        window.attributes = window.attributes.apply { preferredDisplayModeId = previous }
+        preferredModeBeforePlayback = null
+    }
+    FrameRateUtils.clearOriginalDisplayMode()
 }
 
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])

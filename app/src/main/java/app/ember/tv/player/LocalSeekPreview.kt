@@ -15,6 +15,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
+/** Shared by the playback overlays so remote and local files use the same scrub UI. */
+@Composable
+internal fun SeekPreviewFrame(state: ControlsState, positionMs: Long) {
+    val local = state.localUri
+    if (local != null) {
+        LocalSeekPreview(local, positionMs)
+        return
+    }
+    val stream = state.streamThumbs ?: return
+    LaunchedEffect(stream, positionMs) {
+        delay(150)
+        stream.prioritize(positionMs)
+    }
+    stream.thumbnail(positionMs)?.let { frame ->
+        Image(frame.asImageBitmap(), null, Modifier.size(240.dp, 135.dp).background(Color.Black),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+    }
+}
+
 /** One small frame on demand; no movie download, disk index, full-resolution bitmap or frame cache. */
 @Composable
 internal fun LocalSeekPreview(uri:String,at:Long) {

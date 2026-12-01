@@ -18,8 +18,12 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Nextlib FFmpeg decoders: native methods and the classes they call back are looked up by name from the .so.
--keep class io.github.anilbeesetti.nextlib.** { *; }
+# Media3 decoder extensions and libass use reflective construction and JNI callbacks.
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-keep class androidx.media3.decoder.av1.** { *; }
+-keep class com.nuvio.tv.libass.** { *; }
+-keep class app.ember.tv.player.nuvio.DoviBridge { native <methods>; }
+-keep class androidx.media3.exoplayer.upstream.DefaultAllocatorNative { *; }
 # Media3 discovers the MPEG-H renderer by name; JNI also accesses decoder fields.
 -keep class androidx.media3.decoder.mpegh.** { *; }
 # Media3 discovers the renderer builder by reflection; JNI registers methods by name.
@@ -39,7 +43,7 @@
 -dontwarn org.joda.time.**
 
 # libmpv JNI observers are called by their original class/member names.
--keep class dev.jdtech.mpv.** { *; }
+-keep class is.xyz.mpv.** { *; }
 
 # SFTP selects its own crypto implementations by class name.
 -keep class com.jcraft.jsch.** { *; }

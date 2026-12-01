@@ -6,17 +6,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.C
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import app.ember.tv.player.Kind
 import java.util.Locale
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
 
 @OptIn(UnstableApi::class)
 /** Loads a source into the player and starts it. Used for the first episode and every next one. */
@@ -27,19 +26,23 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
     manualSubtitleJob?.cancel();manualSubtitleJob=null
     nearbySubtitleJob?.cancel();nearbySubtitleJob=null
     cancelRecovery()
+    cancelDisplayMatch(restorePlayback = false)
+    closeSeekPreviews()
     playbackVisit++
+    nuvioGuard.reset(url)
     compareOriginal=false;pictureBypassed=false;pictureSignature=null;pictureEffectsActive=false
     val p = player ?: return
     playbackEngine?.standard?.setVideoEffects(emptyList())
-    httpFactory.setConnectTimeoutMs(config.stream.normalized().connectSeconds*1000).setReadTimeoutMs(config.stream.normalized().readSeconds*1000)
     hdr10PlusMetadata = false
     decoderLearned = false
     repeatRange.clear()
+    val streamMime = PlaybackErrors.mimeHint(url) ?: PlaybackErrors.adaptiveMime(intent.getStringExtra(PlayRequest.EXTRA_STREAM_MIME))
+        .takeIf { url == intent.getStringExtra(PlayRequest.EXTRA_URL) }
     val restoredEdition=intent.getIntExtra(BackgroundAudioService.FORCE_EDITION,-1).takeIf {it in 0..8190}
     intent.removeExtra(BackgroundAudioService.FORCE_EDITION)
     playbackEngine?.configure(EngineSource(
         urls=listOf(url),title=title,key=resumeKey,
-        audio=audioUrl,headers=sourceHeaders,filename=release,edition=restoredEdition,
+        audio=audioUrl,headers=sourceHeaders,filename=release,edition=restoredEdition, mimeType=streamMime, externalHttp=externalHttp,
         audioLanguages=listOfNotNull(showKey()?.let(memory::get)?.audio,java.util.Locale.getDefault().language).distinct(),
         subtitleLanguages=app.ember.tv.data.Subtitles.wanted(prefs.subtitleConfig)))
     val geometry=GeometryMemory.selected(config,resumeKey)
@@ -53,7 +56,10 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);platformSession?.release();platformSession=null
     }
     currentUrl = url
-    triedAsHls = false
+    triedAdaptiveManifest = false
+    manifestHint = android.net.Uri.parse(url).takeIf {
+        streamMime == null && audioUrl == null && it.scheme in setOf("http", "https")
+    }?.let(::AdaptiveManifestHint)
     if (subsInitialized)subs.config=subConfigFor(prefs.subtitleConfig)
     if (subsInitialized) {
         subs.startSearch(
@@ -73,6 +79,7 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
     subsTouched=false
     if(subsInitialized)restoreManualSubtitle()
     codecs.pcm=false
+    codecs.blockedPassthrough = PassthroughHealth.blocked(this)
     codecs.sourceUrl=url;codecs.sourceFilename=release;codecs.manualVideo=userVideoMode!=null
     decoderManager.selectVideoDecoder(userVideoMode ?: if(config.ffmpegVideo=="always")DecoderMode.FFMPEG else DecoderMode.AUTO)
     decoderManager.selectAudioDecoder(userAudioMode ?: DecoderMode.AUTO)
@@ -80,7 +87,13 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
     codecs.preferSoftware=false
     audioPicked = false
     modeApplied = false
+    frameCadence = FrameCadence()
     dropped = 0
+    audioUnderruns = 0
+    streamLoadErrors = 0
+    measuredFrameRate = null
+    statsCpu.reset()
+    app.ember.tv.player.nuvio.DolbyVisionConversionStats.reset()
     loadSpeed = 0
     recoveries = 0
     ioRetries = 0
@@ -88,22 +101,41 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
     val media = MediaItem.Builder()
         .setUri(url)
         // Live links often have no extension; tell the player when it is HLS or DASH.
-        .apply { PlaybackErrors.mimeHint(url)?.let(::setMimeType) }
+        .setMimeType(streamMime)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
         .build()
     val audio = audioUrl
+    val factory = mediaSourceFactory(streamDataSources(url, hasSeparateAudio = audio != null))
     if (audio != null) {
         // Video and audio come as two streams; play them together.
-        val factory = mediaSourceFactory(DefaultDataSource.Factory(this, httpFactory))
         val audioItem = MediaItem.fromUri(audio)
         p.setMediaSource(MergingMediaSource(factory.createMediaSource(media), factory.createMediaSource(audioItem)))
     } else {
-        p.setMediaItem(media)
+        p.setMediaSource(factory.createMediaSource(media))
     }
     p.prepare()
+    if (config.seekThumbnails && !privatePlayback) {
+        controls.localUri = url.takeIf { fileQueue != null && it.startsWith("content://") }
+        if (prefs.networkMediaPreviews && audio == null) {
+            val visit = playbackVisit
+            controls.streamThumbs = StreamSeekThumbs.open(this, lifecycleScope, url, sourceHeaders,
+                "$resumeKey|${release.orEmpty()}", config, app.ember.player.PrivateMedia.historyAllowed(url)) {
+                player?.takeIf {
+                    playbackVisit == visit && !triedAdaptiveManifest && playbackEngine?.compatibility == null
+                }
+            }
+        }
+    }
     userVideoMode?.let { mode -> playbackEngine?.compatibility?.softwareVideo(mode == DecoderMode.FFMPEG || mode == DecoderMode.SOFTWARE) }
     p.playWhenReady = true
     loadMarkers()
+}
+
+private fun PlayerActivity.closeSeekPreviews() {
+    controls.streamThumbs?.close()
+    controls.streamThumbs = null
+    controls.localUri = null
+    controls.seekPreview = -1f
 }
 
 @OptIn(UnstableApi::class)
@@ -132,6 +164,8 @@ internal fun PlayerActivity.endPlayback(finishActivity: Boolean = true) {
     manualSubtitleJob?.cancel();manualSubtitleJob=null
     nearbySubtitleJob?.cancel();nearbySubtitleJob=null
     cancelRecovery()
+    cancelDisplayMatch(restorePlayback = false)
+    closeSeekPreviews()
     playbackVisit++
     handler.removeCallbacks(saver)
     handler.removeCallbacks(infoUpdater)
@@ -140,6 +174,7 @@ internal fun PlayerActivity.endPlayback(finishActivity: Boolean = true) {
     handler.removeCallbacks(subtitleVideoFrame)
     handler.removeCallbacks(markerTicker)
     handler.removeCallbacks(controlsTicker)
+    handler.removeCallbacks(nuvioTicker)
     handler.removeCallbacks(hideControls)
     handler.removeCallbacks(statsTicker)
     outputRoute?.close(); outputRoute=null
@@ -154,6 +189,10 @@ internal fun PlayerActivity.endPlayback(finishActivity: Boolean = true) {
     platformSession?.release(); platformSession = null
     decoderManager.detach()
     p.release()
+    restoreDisplayPreference()
+    decoderManager.assDelay = null
+    assHandler?.release()
+    assHandler = null
     player = null
     if (finishActivity) finish()
 }

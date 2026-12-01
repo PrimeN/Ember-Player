@@ -93,6 +93,7 @@ class ControlsState(private val navigationChanged:()->Unit={}) {
     var fileQueueLabel by mutableStateOf<String?>(null)
     var fileQueueNext by mutableStateOf(false)
     var localUri by mutableStateOf<String?>(null)
+    internal var streamThumbs by mutableStateOf<StreamSeekThumbs?>(null)
     private var visibleState by mutableStateOf(false)
     var visible:Boolean
         get()=visibleState
@@ -144,11 +145,11 @@ class ControlsState(private val navigationChanged:()->Unit={}) {
     /** Bumped whenever an option's value may have changed, so menus read them again. */
     var optionsTick by mutableIntStateOf(0)
     /** Playback stats (HUD): label and value lines; empty when off. */
-    var stats by mutableStateOf<List<Pair<String, String>>>(emptyList())
+    internal var stats by mutableStateOf<List<StatsRow>>(emptyList())
     /** The accent colour (Settings > Appearance), for the progress bar and the menus. */
     var accent by mutableStateOf(Color(0xFFFF7A2F))
     /** Settings > Player > Player interface (PlayerInterfaces), for the layouts sharing these controls. */
-    var design by mutableStateOf(PlayerInterfaces.GLASS)
+    var design by mutableStateOf(PlayerInterfaces.EMBER)
     /** Seek thumbnails from Plex or Jellyfin, when the server has them. */
 }
 
@@ -417,7 +418,7 @@ private fun EmberXControls(s:ControlsState,a:ControlsActions) {
             }
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal=32.dp,vertical=18.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 if(s.seekPreview>=0f && s.duration>0) {
-                    s.localUri?.let {LocalSeekPreview(it,(s.seekPreview*s.duration).toLong())}
+                    SeekPreviewFrame(s, (s.seekPreview * s.duration).toLong())
                 }
                 SeekBar(s,a)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {

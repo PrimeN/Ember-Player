@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stats_source">Source</string>
+    <string name="stats_system">System</string>
+    <string name="stats_server">Server</string>
+    <string name="stats_standard">Standard (Media3)</string>
+    <string name="stats_frame_rate">Frame rate</string>
+    <string name="stats_hdr">HDR</string>
+    <string name="stats_hdr10_base_layer">HDR10 base layer</string>
+    <string name="stats_dv_source">DV source</string>
+    <string name="stats_dv_profile">Profile %1$d</string>
+    <string name="stats_codec">Codec</string>
+    <string name="stats_decoder">Decoder</string>
+    <string name="stats_dropped">Dropped</string>
+    <string name="stats_tv_supports">TV supports</string>
+    <string name="stats_cadence">Cadence</string>
+    <string name="stats_cadence_even">Even frame repeats</string>
+    <string name="stats_cadence_pulldown">2:3 pulldown</string>
+    <string name="stats_cadence_mismatch">Uneven cadence</string>
+    <string name="stats_route">Route</string>
+    <string name="stats_underruns">Underruns</string>
+    <string name="stats_ahead">%1$.1f s ahead</string>
+    <string name="stats_speed">Speed</string>
+    <string name="stats_load_errors">Load errors</string>
+    <string name="stats_estimate">Estimate</string>
+    <string name="stats_cpu">App CPU</string>
+    <string name="stats_percent">%1$d%%</string>
+    <string name="stats_memory">Memory</string>
+    <string name="stats_heap">Java heap %1$d/%2$d MiB</string>
+    <string name="stats_heat">Heat</string>
+    <string name="stats_heat_normal">Normal</string>
+    <string name="stats_heat_elevated">Elevated</string>
+    <string name="stats_heat_high">High</string>
+    <string name="stats_device">Device</string>
+</resources>

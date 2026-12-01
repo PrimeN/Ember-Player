@@ -37,6 +37,7 @@ data class AudioEffects(
     val treble: Int = 0,
     val stereoWidth: Int = 100,
     val compression:String="off",
+    val dialogue: Int = 0,
 ) {
     val gains: List<Int> get() = when (preset) {
         "dialogue" -> listOf(-3, -3, -3, -2, 0, 2, 3, 4, 2, 1)
@@ -48,16 +49,18 @@ data class AudioEffects(
     val processedGains: List<Int> get() = gains.mapIndexed { i, gain ->
         gain + when (i) { 2 -> bass.coerceIn(0, 6); 8 -> treble.coerceIn(0, 6); else -> 0 }
     }
-    val active get() = NightListening.preset(compression)!=null || processedGains.any { it != 0 } || channels in setOf("mono", "swap") || stereoWidth.coerceIn(0, 200) != 100
-    fun headroomDb(channelCount: Int): Double = processedGains.maxOrNull()!!.coerceAtLeast(0).toDouble() +
+    val dialogueDb get() = dialogue.coerceIn(0, DIALOGUE_MAX_DB)
+    val active get() = dialogueDb > 0 || NightListening.preset(compression)!=null || processedGains.any { it != 0 } || channels in setOf("mono", "swap") || stereoWidth.coerceIn(0, 200) != 100
+    fun headroomDb(channelCount: Int, dialogueBoost: Boolean = centreIndex(channelCount) >= 0): Double = processedGains.maxOrNull()!!.coerceAtLeast(0).toDouble() +
         (if (channelCount >= 2 && channels != "mono" && stereoWidth > 100) 20 * kotlin.math.log10(stereoWidth.coerceAtMost(200) / 100.0) else 0.0) +
-        (NightListening.preset(compression)?.makeupDb ?: 0.0)
+        (NightListening.preset(compression)?.makeupDb ?: 0.0) + (if (dialogueBoost) dialogueDb else 0)
     fun band(index: Int, gain: Int): AudioEffects {
         if (index !in frequencies.indices) return this
         return copy(preset = "custom", bands = gains.toMutableList().apply { this[index] = gain.coerceIn(-12, 12) })
     }
     /** A fixed vocabulary only; no user-entered filter text reaches the native engine. */
-    fun nativeFilters(channelCount: Int = 2): String {
+    fun nativeFilters(channelCount: Int = 2, outputChannels: Int = 0): String {
+        val downmixBoost = dialogueDb > 0 && centreIndex(channelCount) >= 0 && outputChannels == 2 && channels != "mono"
         val filters = mutableListOf<String>()
         processedGains.zip(frequencies).filter { it.first != 0 }.forEach { (gain, frequency) ->
             filters += "equalizer=f=$frequency:t=o:w=1:g=$gain"
@@ -74,11 +77,19 @@ data class AudioEffects(
             filters += "pan=${channelCount}c|" + (0 until channelCount).joinToString("|") { "c$it=" + when (it) { 0 -> mix(0, 1); 1 -> mix(1, 0); else -> "c$it" } }
         }
         NightListening.preset(compression)?.let {filters+=it.filter()}
-        val headroom = headroomDb(channelCount)
+        if (downmixBoost) {
+            val level = String.format(Locale.US, "%.4f", 0.70710677 * Math.pow(10.0, dialogueDb / 20.0))
+            filters += "aresample=center_mix_level=$level"
+            filters += "aformat=channel_layouts=stereo"
+        }
+        val headroom = headroomDb(channelCount, downmixBoost)
         if (headroom > 0) filters.add(0, "volume=-${String.format(Locale.US, "%.4f", headroom)}dB")
         return if (filters.isEmpty()) "" else "lavfi=[${filters.joinToString(",")}]"
     }
     companion object {
+        const val DIALOGUE_MAX_DB = 12
+        // Front centre is the third PCM channel in 5.1 and 7.1.
+        internal fun centreIndex(channelCount: Int) = if (channelCount == 6 || channelCount == 8) 2 else -1
         val frequencies = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
         fun frequencyLabel(index: Int): String = frequencies[index].let { if (it < 1000) "$it Hz" else "${it / 1000} kHz" }
         val presets = listOf("off" to R.string.ui_off_flat, "dialogue" to R.string.ui_clear_dialogue, "warm" to R.string.ui_warm, "bright" to R.string.ui_bright, "custom" to R.string.ui_custom)

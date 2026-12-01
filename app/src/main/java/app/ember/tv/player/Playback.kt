@@ -5,6 +5,7 @@ import app.ember.tv.R
 import android.app.Activity
 import android.content.Context
 import android.media.AudioFormat
+import android.os.Build
 import android.view.Display
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -13,16 +14,16 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
-import io.github.anilbeesetti.nextlib.media3ext.renderer.NextTextRenderer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -41,7 +42,7 @@ data class PlaybackConfig(
     /** Software audio (FFmpeg/MPEG-H): "on" (when needed), "prefer" (first), "off" (device only). */
     val ffmpeg: String = "on",
     /**
-     * FFmpeg video (software, Nextlib: H.264, HEVC, MPEG-2, VP8/VP9 and AV1): "fallback" when the TV's
+     * Software video decoding: "fallback" when the device's
      * decoder fails (default), "always" (e.g. emulators and virtual machines), "off".
      */
     val ffmpegVideo: String = "fallback",
@@ -112,6 +113,11 @@ data class PlaybackConfig(
     val stream:StreamConfig=StreamConfig(),
     val renderer:String="auto",
     val mediaGeometry:Map<String,VideoGeometry> = emptyMap(),
+    val keepSurround: Boolean = true,
+    val surroundEngine: Boolean = false,
+    val seekThumbnails: Boolean = true,
+    val seekThumbnailsUhdHdr: Boolean = false,
+    val compatibilityRenderer: String = renderer,
 )
 
 @OptIn(UnstableApi::class)
@@ -146,6 +152,8 @@ object Playback {
         /** Try software video decoders first (only sensible up to 1080p). */
         @Volatile var preferSoftware: Boolean = false
         @Volatile var pcm: Boolean = false
+        /** #422: formats whose passthrough keeps failing on this TV ([PassthroughHealth]). */
+        @Volatile var blockedPassthrough: Set<String> = emptySet()
         /** Let FFmpeg decode the video: after the TV's decoder failed, or always when set so. */
         @Volatile var ffmpegVideo: Boolean = false
     }
@@ -165,18 +173,44 @@ object Playback {
     /** User settings restrict encoded output. Media3 still decides what the current device supports. */
     internal class AudioOutputPolicy(config: PlaybackConfig, private val choice: CodecChoice) {
         private val passthrough = config.passthrough
-        private val manualEncodings = if (config.passthroughMode == "manual") {
-            config.formats.mapNotNull(::encoding).toSet()
-        } else null
+        private val soundbar = config.passthroughMode == "soundbar"
+        private val manualEncodings = when (config.passthroughMode) {
+            "manual" -> config.formats.mapNotNull(::encoding).toSet()
+            // #423: what ARC carries; DTS-HD and DTS:X go as their DTS core (see [adjust]).
+            "soundbar" -> SOUNDBAR_ENCODINGS
+            else -> null
+        }
+
+        /**
+         * #423: with a soundbar, DTS-HD and DTS:X are checked as their DTS core, which the sink
+         * sends when the TV doesn't report DTS-HD. (#422: DTS-HD that keeps failing is decoded.)
+         */
+        fun adjust(format: Format): Format {
+            val mime = format.sampleMimeType ?: return format
+            if (mime != MimeTypes.AUDIO_DTS_HD && mime != MimeTypes.AUDIO_DTS_X) return format
+            if (!soundbar || "dts" in choice.blockedPassthrough) return format
+            return format.buildUpon().setSampleMimeType(MimeTypes.AUDIO_DTS).setCodecs(null).build()
+        }
 
         fun permits(format: Format): Boolean {
             if (format.sampleMimeType == MimeTypes.AUDIO_RAW) return true
             if (!passthrough || choice.pcm) return false
+            val own = format.sampleMimeType?.let { MimeTypes.getEncoding(it, format.codecs) }
+            if (own != null && PassthroughHealth.id(own) in choice.blockedPassthrough) return false
+            val sent = adjust(format)
+            val mime = sent.sampleMimeType ?: return false
+            val encoding = MimeTypes.getEncoding(mime, sent.codecs)
+            if (PassthroughHealth.id(encoding) in choice.blockedPassthrough) return false
             val encodings = manualEncodings ?: return true
-            val mime = format.sampleMimeType ?: return false
-            return MimeTypes.getEncoding(mime, format.codecs) in encodings
+            return encoding in encodings || soundbar && encoding == AudioFormat.ENCODING_DTS_HD
         }
     }
+
+    /** #423: Dolby Digital, DD+ (with Atmos) and DTS, the formats ARC carries. */
+    private val SOUNDBAR_ENCODINGS = setOf(AudioFormat.ENCODING_AC3, AudioFormat.ENCODING_E_AC3, AudioFormat.ENCODING_E_AC3_JOC, AudioFormat.ENCODING_DTS)
+
+    /** #421: formats FFmpeg decodes when they aren't passed through; some TVs' own DTS decoders give only stereo. */
+    internal val SURROUND_BY_FFMPEG = setOf(MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS, MimeTypes.AUDIO_DTS_X, MimeTypes.AUDIO_TRUEHD)
 
     /**
      * Shifts the audio clock that the picture follows: reporting the position [AudioDelay.us] ahead
@@ -185,13 +219,14 @@ object Playback {
      */
     private class DelayedSink(sink: AudioSink, private val delay: AudioDelay, private val output: AudioOutputPolicy) : androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
         override fun supportsFormat(format: Format): Boolean =
-            output.permits(format) && super.supportsFormat(format)
+            output.permits(format) && super.supportsFormat(output.adjust(format))
 
         override fun getFormatSupport(format: Format): Int =
-            if (output.permits(format)) super.getFormatSupport(format) else AudioSink.SINK_FORMAT_UNSUPPORTED
+            if (output.permits(format)) super.getFormatSupport(output.adjust(format)) else AudioSink.SINK_FORMAT_UNSUPPORTED
 
         override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
-            if (output.permits(format)) super.getFormatOffloadSupport(format) else AudioOffloadSupport.DEFAULT_UNSUPPORTED
+            if (output.permits(format)) super.getFormatOffloadSupport(output.adjust(format)) else AudioOffloadSupport.DEFAULT_UNSUPPORTED
+
         override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
             val p = super.getCurrentPositionUs(sourceEnded)
             return if (p == AudioSink.CURRENT_POSITION_NOT_SET) p else maxOf(0L, p + delay.us)
@@ -199,8 +234,8 @@ object Playback {
     }
 
     /**
-     * Renderers with Nextlib's FFmpeg audio decoders (TrueHD, DTS, AC3, E-AC3, FLAC, ALAC, MP3,
-     * AAC, Opus, Vorbis) and passthrough control.
+     * Renderers of Nuvio's engine: its FFmpeg audio decoders (TrueHD, DTS, AC3, E-AC3, FLAC, ALAC,
+     * MP3, AAC, Opus, Vorbis), libgav1 for AV1, and passthrough control.
      */
     class Renderers(
         context: Context,
@@ -210,15 +245,14 @@ object Playback {
         private val manager: DecoderManager = DecoderManager(),
         private val effects: AudioEffectState = AudioEffectState(),
         private val nativeSubtitles: Boolean = false,
-    ) : NextRenderersFactory(context) {
+    ) : DefaultRenderersFactory(context) {
+        internal var playbackAudioSink: app.ember.tv.player.nuvio.PlaybackSpeedAwareAudioSink? = null
+            private set
+
         init {
-            setDecoderManager(manager)
             setExtensionRendererMode(
                 when (c.ffmpeg) {
                     "prefer" -> EXTENSION_RENDERER_MODE_PREFER
-                    // The switching controller requires both FFmpeg entries during construction.
-                    // Disabled extensions are gated after it wraps the renderer set below.
-                    "off" -> EXTENSION_RENDERER_MODE_ON
                     else -> EXTENSION_RENDERER_MODE_ON
                 },
             )
@@ -226,26 +260,69 @@ object Playback {
             setEnableDecoderFallback(true)
         }
 
-        override fun createRenderers(eventHandler: Handler,
+        override fun createRenderers(
+            eventHandler: Handler,
             videoRendererEventListener: VideoRendererEventListener,
             audioRendererEventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
             textRendererOutput: TextOutput,
             metadataRendererOutput: androidx.media3.exoplayer.metadata.MetadataOutput,
-        ): Array<Renderer> = super.createRenderers(eventHandler,videoRendererEventListener,audioRendererEventListener,textRendererOutput,metadataRendererOutput)
-            .map {renderer -> val enabled=when(renderer.trackType) {
-                C.TRACK_TYPE_AUDIO -> c.ffmpeg!="off" || renderer.name=="MediaCodecAudioRenderer"
-                C.TRACK_TYPE_VIDEO -> c.ffmpegVideo!="off" || renderer.name=="MediaCodecVideoRenderer"
+        ): Array<Renderer> = super.createRenderers(
+            eventHandler, videoRendererEventListener, audioRendererEventListener, textRendererOutput, metadataRendererOutput,
+        ).map { renderer ->
+            val enabled = when (renderer.trackType) {
+                C.TRACK_TYPE_AUDIO -> c.ffmpeg != "off" || renderer is androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+                C.TRACK_TYPE_VIDEO -> c.ffmpegVideo != "off" || renderer is androidx.media3.exoplayer.video.MediaCodecVideoRenderer
                 else -> true
             }
-                // Preserve renderer indexes: the switching controller stores this exact order.
-                if(enabled)renderer else object:androidx.media3.exoplayer.ForwardingRenderer(renderer),androidx.media3.exoplayer.RendererCapabilities {
-                    override fun getCapabilities():androidx.media3.exoplayer.RendererCapabilities=this
-                    override fun supportsFormat(format:Format)=androidx.media3.exoplayer.RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
-                    override fun supportsMixedMimeTypeAdaptation()=androidx.media3.exoplayer.RendererCapabilities.ADAPTIVE_NOT_SUPPORTED
-                }
-            }.toTypedArray()
+            // Engine switching retains renderer indexes even when software decoding is disabled.
+            if (enabled) renderer else object : androidx.media3.exoplayer.ForwardingRenderer(renderer), androidx.media3.exoplayer.RendererCapabilities {
+                override fun getCapabilities(): androidx.media3.exoplayer.RendererCapabilities = this
+                override fun supportsFormat(format: Format) = androidx.media3.exoplayer.RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
+                override fun supportsMixedMimeTypeAdaptation() = androidx.media3.exoplayer.RendererCapabilities.ADAPTIVE_NOT_SUPPORTED
+            }
+        }.toTypedArray()
 
-        /** Nextlib owns extension ordering and recovery modes. The platform renderer additionally
+        /**
+         * #421: with Keep surround, DTS and TrueHD that must be decoded skip the TV's own decoders
+         * (some fold 5.1 to stereo) and go to FFmpeg. Passthrough doesn't ask the selector, so it is
+         * unchanged; an explicit decoder choice in the player wins.
+         */
+        override fun buildAudioRenderers(
+            context: Context,
+            extensionRendererMode: Int,
+            mediaCodecSelector: MediaCodecSelector,
+            enableDecoderFallback: Boolean,
+            audioSink: AudioSink,
+            eventHandler: Handler,
+            eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+            out: ArrayList<Renderer>,
+        ) {
+            val selector = MediaCodecSelector { mime, secure, tunneling ->
+                val list = mediaCodecSelector.getDecoderInfos(mime, secure, tunneling)
+                when (manager.audioMode) {
+                    DecoderMode.FFMPEG -> emptyList()
+                    DecoderMode.HARDWARE -> list.filter { it.hardwareAccelerated }
+                    DecoderMode.SOFTWARE -> list.filter { it.softwareOnly }
+                    else -> if (c.keepSurround && c.ffmpeg != "off" && mime in SURROUND_BY_FFMPEG) emptyList() else list
+                }
+            }
+            val start = out.size
+            super.buildAudioRenderers(context, extensionRendererMode, selector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+            val iamf = androidx.media3.decoder.iamf.IamfAudioRenderer.Builder(audioSink)
+                .setEventHandlerAndListener(eventHandler, eventListener)
+                .build()
+            out.add(if (extensionRendererMode == EXTENSION_RENDERER_MODE_PREFER) start else out.size, iamf)
+            // Nuvio: the platform audio renderer decodes to PCM when the sink must (speed not 1x on a bitstream).
+            val sink = audioSink as? app.ember.tv.player.nuvio.PlaybackSpeedAwareAudioSink ?: return
+            val index = (start until out.size).firstOrNull { out[it] is androidx.media3.exoplayer.audio.MediaCodecAudioRenderer } ?: return
+            out[index] = app.ember.tv.player.nuvio.PlaybackSpeedAwareAudioRenderer(
+                rendererContext = context, codecAdapterFactory = getCodecAdapterFactory(), mediaCodecSelector = selector,
+                enableDecoderFallback = enableDecoderFallback, eventHandler = eventHandler, eventListener = eventListener,
+                playbackSpeedAwareAudioSink = sink,
+            )
+        }
+
+        /** The extension decoders (libgav1) follow the factory's mode. The platform renderer additionally
          * validates the DV profile before offering an HDR10 base layer, and respects that mode.
          */
         override fun buildVideoRenderers(
@@ -259,28 +336,33 @@ object Playback {
             out: ArrayList<Renderer>,
         ) {
             val start = out.size
-            val mode = EXTENSION_RENDERER_MODE_ON
-            super.buildVideoRenderers(context,mode,mediaCodecSelector,enableDecoderFallback,eventHandler,eventListener,allowedVideoJoiningTimeMs,out)
+            super.buildVideoRenderers(context,EXTENSION_RENDERER_MODE_ON,mediaCodecSelector,enableDecoderFallback,eventHandler,eventListener,allowedVideoJoiningTimeMs,out)
             for(i in start until out.size) if(out[i] is androidx.media3.exoplayer.video.MediaCodecVideoRenderer) {
-                out[i] = object : androidx.media3.exoplayer.video.MediaCodecVideoRenderer(context,mediaCodecSelector,allowedVideoJoiningTimeMs,true,eventHandler,eventListener,50) {
+                // Nuvio Arc's renderer: repairs decode-order times (AVI, XviD/DivX, VC-1) and over-declared H.264 levels.
+                out[i] = object : app.ember.tv.player.nuvio.DecodeOrderPtsVideoRenderer(
+                    androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder(context).setMediaCodecSelector(mediaCodecSelector)
+                        .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs).setEnableDecoderFallback(true)
+                        .setEventHandler(eventHandler).setEventListener(eventListener).setMaxDroppedFramesToNotify(50)) {
                     override fun getDecoderInfos(selector: MediaCodecSelector, format: Format, secure: Boolean): List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> {
+                        // A file without colour labels (common in DV MKV) leaves it to the HEVC decoder, which reads them from the stream.
                         val list = if(codecs.dvAsHevc && format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) {
-                            if(!DolbyVisionPolicy.hdr10Base(format.codecs,format.colorInfo?.let { it.hdrStaticInfo!=null && it.colorTransfer==C.COLOR_TRANSFER_ST2084 && it.colorSpace==C.COLOR_SPACE_BT2020 }==true)) emptyList()
+                            if(!DolbyVisionPolicy.hdr10Base(format)) emptyList()
                             else selector.getDecoderInfos(MimeTypes.VIDEO_H265,secure,false)
                         } else super.getDecoderInfos(selector,format,secure)
                         val preference = if (codecs.manualVideo) "inherit" else c.decoderRules.preference(codecs.sourceUrl, format.sampleMimeType, codecs.sourceFilename)
                         val hint=if(c.rememberDecoderChoices && !codecs.manualVideo && manager.videoMode==DecoderMode.AUTO && preference in setOf("inherit","auto"))codecs.decoderHealth?.hint(format) else null
-                        if(hint?.software==true && c.ffmpegVideo!="off" && DecoderHealth.softwareSafe(format))return emptyList()
+                        if(hint?.software==true && c.ffmpegVideo!="off" && DecoderHealth.softwareSafe(format))return list.filter { it.softwareOnly }.ifEmpty { list }
                         val preferred=hint?.takeUnless {it.software}?.name
                         val ordered = when (preference) {
                             "hardware" -> list.sortedBy { !it.hardwareAccelerated }
                             "software" -> list.sortedBy { !it.softwareOnly }
-                            else -> if(preferred==null)list else list.sortedBy {it.name!=preferred}
+                            // NuvioTV: software decoders only when no hardware decoder takes this exact format.
+                            else -> if(preferred==null)app.ember.tv.player.nuvio.hardwareFirstVideoDecoders(format,list) else list.sortedBy {it.name!=preferred}
                         }
                         return when(manager.videoMode) {
                             DecoderMode.HARDWARE -> list.filter { it.hardwareAccelerated }
                             DecoderMode.SOFTWARE -> list.filter { it.softwareOnly }
-                            DecoderMode.FFMPEG -> emptyList()
+                            DecoderMode.FFMPEG -> list.filter { it.softwareOnly }
                             else -> ordered
                         }
                     }
@@ -288,7 +370,7 @@ object Playback {
             }
         }
 
-        /** Nextlib exposes embedded subtitle delay/speed while preserving Media3 cues. */
+        /** Embedded subtitles follow the delay and speed set on the player (Nuvio's offset renderer). */
         override fun buildTextRenderers(
             context: Context,
             output: TextOutput,
@@ -296,8 +378,11 @@ object Playback {
             extensionRendererMode: Int,
             out: ArrayList<Renderer>,
         ) {
-            if (nativeSubtitles) super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
-            else out.add(NextTextRenderer(output, outputLooper))
+            val start = out.size
+            super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+            // Nuvio: PGS and VobSub reach the renderer undecoded and are decoded as they fall due.
+            app.ember.tv.player.nuvio.RenderTimeSubtitles.enableRenderTimeDecoding(out, start)
+            for (i in start until out.size) out[i] = SubtitleOffsetRenderer(out[i], manager)
         }
 
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
@@ -305,20 +390,59 @@ object Playback {
                 .setAudioProcessors(arrayOf(AudioEffectProcessor(effects)))
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            return DelayedSink(b.build(), delay, AudioOutputPolicy(c, codecs))
+            // Nuvio's PlaybackSpeedAwareAudioSink outside Ember's delay and output policy.
+            val platform = b.build()
+            // Nuvio Arc's surround engine, only when chosen: off, the sound path is exactly as before.
+            val output = if (c.surroundEngine && c.passthrough && !c.tunneling && !codecs.pcm)
+                app.ember.tv.player.nuvio.iec.IecPassthroughAudioSink(platform) else platform
+            return app.ember.tv.player.nuvio.PlaybackSpeedAwareAudioSink(
+                DelayedSink(output, delay, AudioOutputPolicy(c, codecs)),
+                initialForcePcm = codecs.pcm,
+            ).also { playbackAudioSink = it }
         }
     }
 
-    fun loadControl(c:PlaybackConfig,context:Context,read:()->PlaybackConfig={c}):androidx.media3.exoplayer.LoadControl =
-        ReloadableLoadControl(c,read){StreamConfig.plan(context,it)}
+    internal fun mediaSources(
+        factory: androidx.media3.datasource.DataSource.Factory,
+        ass: com.nuvio.tv.libass.media.AssHandler? = null,
+        configure: (androidx.media3.extractor.ExtractorsFactory) -> androidx.media3.extractor.ExtractorsFactory = { it },
+    ): androidx.media3.exoplayer.source.DefaultMediaSourceFactory {
+        val extractors = extractors(configure)
+        val hls = app.ember.tv.player.nuvio.HlsParameterSetInitDataSource.Factory(factory)
+        val sources = if (ass == null) androidx.media3.exoplayer.source.DefaultMediaSourceFactory(hls, extractors)
+        else {
+            val parsers = assParsers(ass)
+            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(hls, extractors.withAssMkvSupport(parsers, ass))
+                .setSubtitleParserFactory(parsers)
+        }
+        return sources.setLoadErrorHandlingPolicy(app.ember.tv.player.nuvio.PlayerLoadErrorHandlingPolicy())
+    }
+
+    internal fun extractors(
+        configure: (androidx.media3.extractor.ExtractorsFactory) -> androidx.media3.extractor.ExtractorsFactory,
+    ): androidx.media3.extractor.ExtractorsFactory {
+        val defaults = androidx.media3.extractor.DefaultExtractorsFactory()
+            .setTsExtractorFlags(androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
+            .setTsExtractorTimestampSearchBytes(1500 * 188)
+        return configure(app.ember.tv.player.nuvio.AviTrackFormatExtractorsFactory(defaults))
+    }
+
+    fun loadControl(c: PlaybackConfig, context: Context, read: () -> PlaybackConfig = { c }): androidx.media3.exoplayer.LoadControl =
+        ReloadableLoadControl(c, read, presetBudget = { preset ->
+            val manager = context.getSystemService(android.app.ActivityManager::class.java)
+            val memory = android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+            PlaybackBuffer.bytes(preset, Runtime.getRuntime().maxMemory(), manager.isLowRamDevice || memory.lowMemory).toLong()
+        }) { StreamConfig.plan(context, it) }
 
     // ---- audio track choice ----
 
     /** Higher is better: object audio and lossless first, then lossy surround, then stereo. */
-    fun audioScore(f: Format): Int {
+    fun audioScore(f: Format, soundbar: Boolean = false): Int {
         val mime = f.sampleMimeType.orEmpty()
         val codecs = f.codecs.orEmpty()
         val base = when {
+            // #423: a soundbar on ARC can't take TrueHD or lossless PCM surround; a DD+, DTS or DD track keeps 5.1 there.
+            soundbar && (mime == MimeTypes.AUDIO_TRUEHD || mime == MimeTypes.AUDIO_FLAC || mime == MimeTypes.AUDIO_RAW || mime == MimeTypes.AUDIO_ALAC) -> 45
             mime == MimeTypes.AUDIO_TRUEHD -> 90
             mime == MimeTypes.AUDIO_E_AC3_JOC || codecs.contains("ec+3") -> 88
             mime == MimeTypes.AUDIO_DTS_X -> 86
@@ -352,7 +476,8 @@ object Playback {
         } else {
             options
         }
-        val (g, i) = pool.maxByOrNull { (g, i) -> audioScore(g.getTrackFormat(i)) } ?: return null
+        val soundbar = c.passthrough && c.passthroughMode == "soundbar"
+        val (g, i) = pool.maxByOrNull { (g, i) -> audioScore(g.getTrackFormat(i), soundbar) } ?: return null
         return TrackSelectionOverride(g.mediaTrackGroup, i)
     }
 
@@ -363,15 +488,16 @@ object Playback {
      * (23.976 → 23.976 or 47.95 Hz; 25 → 50 Hz), at the current resolution unless [matchResolution].
      * Returns null when nothing better than the current mode exists.
      */
-    fun modeFor(display: Display, fps: Float, width: Int, height: Int, matchResolution: Boolean,seamlessOnly:Boolean=false): Display.Mode? {
-        return modeFor(display.mode,display.supportedModes.toList(),fps,width,height,matchResolution,seamlessOnly)
-    }
-    internal fun modeFor(current:Display.Mode,available:List<Display.Mode>,fps:Float,width:Int,height:Int,matchResolution:Boolean,seamlessOnly:Boolean=false):Display.Mode? {
+    fun modeFor(display: Display, fps: Float, width: Int, height: Int, matchResolution: Boolean, seamlessOnly: Boolean = false): Display.Mode? =
+        modeFor(display.mode, display.supportedModes.toList(), fps, width, height, matchResolution, seamlessOnly)
+
+    /** [seamlessOnly]: only refresh rates the display can switch to without a blank screen, at the current resolution. */
+    internal fun modeFor(current: Display.Mode, available: List<Display.Mode>, fps: Float, width: Int, height: Int, matchResolution: Boolean, seamlessOnly: Boolean = false): Display.Mode? {
         if (!fps.isFinite() || fps <= 0f) return null
-        val seamlessRates=if(android.os.Build.VERSION.SDK_INT>=31)current.alternativeRefreshRates.toList() else emptyList()
-        val modes = available.filter {mode->!seamlessOnly ||
-            mode.physicalWidth==current.physicalWidth && mode.physicalHeight==current.physicalHeight &&
-            (mode.modeId==current.modeId || seamlessRates.any {kotlin.math.abs(it-mode.refreshRate)<.01f})}
+        val seamlessRates = if (android.os.Build.VERSION.SDK_INT >= 31) current.alternativeRefreshRates.toList() else emptyList()
+        val modes = available.filter { mode -> !seamlessOnly ||
+            mode.physicalWidth == current.physicalWidth && mode.physicalHeight == current.physicalHeight &&
+            (mode.modeId == current.modeId || seamlessRates.any { kotlin.math.abs(it - mode.refreshRate) < .01f }) }
         val sameSize = if (matchResolution && width > 0 && height > 0) {
             // Smallest mode that holds the video, e.g. 1080p for 1080p video, 2160p for 4K.
             val fits = modes.filter { it.physicalWidth >= width * 0.95 && it.physicalHeight >= height * 0.95 }
@@ -391,11 +517,14 @@ object Playback {
         return best.takeIf { it.modeId != current.modeId }
     }
 
-    fun applyMode(activity: Activity, mode: Display.Mode?) {
-        mode ?: return
+    /** True when a different mode was asked for. */
+    fun applyMode(activity: Activity, mode: Display.Mode?): Boolean {
+        mode ?: return false
         val lp = activity.window.attributes
+        if (lp.preferredDisplayModeId == mode.modeId) return false
         lp.preferredDisplayModeId = mode.modeId
         activity.window.attributes = lp
+        return true
     }
 
     // ---- info panel ----

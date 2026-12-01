@@ -51,6 +51,14 @@ private fun PlayerSettingsActivity.SettingsContent(id:String,prefs:Prefs,config:
             Text(uiResources.getString(R.string.ui_playback_core_note),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
             PlayerChoice(uiResources.getString(R.string.ui_resume),listOf("ask" to uiResources.getString(R.string.ui_ask),"resume" to uiResources.getString(R.string.ui_resume_automatically),"start" to uiResources.getString(R.string.ui_start_over)),config.resume){v->update {it.copy(resume=v)}}
             PlayerChoice(uiResources.getString(R.string.ui_seeking),listOf("precise" to uiResources.getString(R.string.ui_precise),"fast" to uiResources.getString(R.string.ui_fast_keyframes)),config.seekMode){v->update {it.copy(seekMode=v)}}
+            SwitchChip(uiResources.getString(R.string.ui_seek_thumbnails), config.seekThumbnails) {
+                update { it.copy(seekThumbnails = !it.seekThumbnails) }
+            }
+            if (config.seekThumbnails) {
+                SwitchChip(uiResources.getString(R.string.ui_seek_thumbnails_uhd_hdr), config.seekThumbnailsUhdHdr) {
+                    update { it.copy(seekThumbnailsUhdHdr = !it.seekThumbnailsUhdHdr) }
+                }
+            }
             PlayerChoice(uiResources.getString(R.string.ui_buffer),listOf("normal" to uiResources.getString(R.string.ui_normal),"large" to uiResources.getString(R.string.ui_large),"huge" to uiResources.getString(R.string.ui_huge)),config.buffer){v->update {it.copy(buffer=v,stream=it.stream.copy(custom=false))}}
             SwitchChip(uiResources.getString(R.string.ui_remember_working_decoders),config.rememberDecoderChoices){update {it.copy(rememberDecoderChoices=!it.rememberDecoderChoices)}}
             PlayerAction(uiResources.getString(R.string.ui_reset_decoder_memory)){DecoderHealth.clear(this@SettingsContent)}
@@ -127,7 +135,45 @@ private fun PlayerSettingsActivity.SettingsContent(id:String,prefs:Prefs,config:
         "audio"->PlayerSection(uiResources.getString(PlayerUiLabels.AUDIO)) {
             PlayerChoice(uiResources.getString(R.string.ui_night_listening),NightListening.choices,config.audioEffects.compression){v->update {it.copy(audioEffects=it.audioEffects.copy(compression=v))}}
             Text(uiResources.getString(R.string.ui_dynamic_compression_reduces_loud_effects_relative_to_dialogue_decoded),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
+            val dialogueLevels = (0..AudioEffects.DIALOGUE_MAX_DB).map { level ->
+                level.toString() to if (level == 0) uiResources.getString(R.string.ui_off) else "+$level dB"
+            }
+            PlayerChoice(uiResources.getString(R.string.ui_dialogue_boost), dialogueLevels, config.audioEffects.dialogueDb.toString()) { value ->
+                update { it.copy(audioEffects = it.audioEffects.copy(dialogue = value.toInt())) }
+            }
+            Text(uiResources.getString(R.string.ui_dialogue_boost_help), color = Mute, style = androidx.tv.material3.MaterialTheme.typography.bodySmall)
             SwitchChip(uiResources.getString(R.string.ui_hdmi_passthrough),config.passthrough){update {it.copy(passthrough=!it.passthrough)}}
+            if (config.passthrough) {
+                PlayerChoice(uiResources.getString(R.string.ui_passthrough_profile), listOf(
+                    "auto" to uiResources.getString(R.string.ui_automatic),
+                    "manual" to uiResources.getString(R.string.ui_selected_passthrough_formats),
+                    "soundbar" to uiResources.getString(R.string.ui_arc_soundbar),
+                ), config.passthroughMode) { value -> update { it.copy(passthroughMode = value) } }
+                if (config.passthroughMode == "manual") {
+                    val formats = listOf(
+                        "ac3" to "Dolby Digital", "eac3" to "Dolby Digital Plus", "eac3joc" to "Dolby Digital Plus Atmos",
+                        "dts" to "DTS", "dtshd" to "DTS-HD", "truehd" to "Dolby TrueHD",
+                    )
+                    formats.forEach { (id, label) ->
+                        SwitchChip(label, id in config.formats) {
+                            update { it.copy(formats = if (id in it.formats) it.formats - id else it.formats + id) }
+                        }
+                    }
+                }
+                var blocked by remember { mutableStateOf(PassthroughHealth.blocked(this@SettingsContent)) }
+                if (blocked.isNotEmpty()) {
+                    PlayerAction(uiResources.getString(R.string.ui_retry_blocked_passthrough)) {
+                        PassthroughHealth.reset(this@SettingsContent)
+                        blocked = emptySet()
+                    }
+                }
+                SwitchChip(uiResources.getString(R.string.ui_iec_surround_experimental), config.surroundEngine) {
+                    update { it.copy(surroundEngine = !it.surroundEngine) }
+                }
+            }
+            SwitchChip(uiResources.getString(R.string.ui_preserve_decoded_surround), config.keepSurround) {
+                update { it.copy(keepSurround = !it.keepSurround) }
+            }
             PlayerChoice(uiResources.getString(R.string.ui_audio_decoding),listOf("on" to uiResources.getString(R.string.ui_software_when_needed),"prefer" to uiResources.getString(R.string.ui_prefer_software),"off" to uiResources.getString(R.string.ui_device_decoders_only)),config.ffmpeg){v->update {it.copy(ffmpeg=v)}}
             PlayerChoice(uiResources.getString(R.string.ui_audio_track),listOf("quality" to uiResources.getString(R.string.ui_best_quality),"language" to uiResources.getString(R.string.ui_preferred_language),"default" to uiResources.getString(R.string.ui_file_default)),config.audioPick){v->update {it.copy(audioPick=v)}}
             Text(uiResources.getString(R.string.ui_sound_delay_ms ,config.audioDelayMs.toString()),style=androidx.tv.material3.MaterialTheme.typography.bodyMedium)
@@ -199,14 +245,14 @@ private fun PlayerLegal() {
 
     var chosen by remember {mutableStateOf<Pair<String,String>?>(null)}
     val context=androidx.compose.ui.platform.LocalContext.current
-    val licenses=listOf(uiResources.getString(R.string.ui_gpl_v3_mpv_ffmpeg_and_nextlib) to "player-GPL-3.0.txt",uiResources.getString(R.string.ui_apache_2_0_androidx_media3_and_libraries) to "Apache-2.0.txt",
+    val licenses=listOf(uiResources.getString(R.string.ui_gpl_v3_playback_engines) to "player-GPL-3.0.txt",uiResources.getString(R.string.ui_apache_2_0_androidx_media3_and_libraries) to "Apache-2.0.txt",
         uiResources.getString(R.string.ui_fraunhofer_mpeg_h) to "Fraunhofer-FDK-MPEG-H.txt",uiResources.getString(R.string.ui_libmpv_android_wrapper) to "libmpv-wrapper-MIT.txt",
         uiResources.getString(R.string.ui_iamf_decoder_notices) to "IAMF-NOTICES.txt",
         uiResources.getString(R.string.ui_libaums_usb_notices) to "libaums-NOTICE.txt","SQLCipher" to "SQLCipher-LICENSE.txt","SMBJ-RPC" to "SMBJ-RPC-BSD.txt","JSch" to "JSch-BSD.txt",uiResources.getString(R.string.ui_apache_commons_notices) to "Commons-IO-Lang-NOTICE.txt",uiResources.getString(R.string.ui_apache_commons_net_notices) to "Commons-Net-NOTICE.txt",
         uiResources.getString(R.string.ui_fast_upscaling_shader_mit) to "Anime4K-MIT.txt",uiResources.getString(R.string.ui_jsch_compression_notices) to "JSch-JZlib-BSD.txt",uiResources.getString(R.string.ui_jsch_password_hashing_notices) to "JSch-jBCrypt-ISC.txt",uiResources.getString(R.string.ui_android_ndk_notices) to "Android-NDK-29-LLVM-NOTICE.txt")
     licenses.forEach {entry->PlayerAction(entry.first){chosen=entry}}
-    val subtitleNotices = uiResources.getString(R.string.ui_nextlib_subtitle_notices)
-    PlayerAction(subtitleNotices) { chosen = subtitleNotices to "native-dependencies" }
+    val subtitleNotices = uiResources.getString(R.string.ui_native_playback_notices)
+    PlayerAction(subtitleNotices) { chosen = subtitleNotices to "Launcher-Playback-NOTICE.txt" }
     PlayerAction(uiResources.getString(R.string.ui_google_cast_sdk_terms)) {runCatching {context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://developers.google.com/cast/docs/terms")))}}
     PlayerAction(uiResources.getString(R.string.ui_android_sdk_terms)) {runCatching {context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://developer.android.com/studio/terms.html")))}}
     chosen?.let {(title,file)->
@@ -214,8 +260,7 @@ private fun PlayerLegal() {
         LaunchedEffect(file) {
             text = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (file == "native-dependencies") context.assets.readNativeNotices(file)
-                    else context.assets.open("licenses/$file").bufferedReader().use { it.readText() }
+                    context.assets.open("licenses/$file").bufferedReader().use { it.readText() }
                 }.getOrDefault(uiResources.getString(R.string.ui_license_unavailable_see_the_source_repository))
             }
         }
@@ -228,10 +273,4 @@ private fun PlayerLegal() {
 internal fun PlayerChoice(label:String,options:List<Pair<String,Int>>,value:String,pick:(String)->Unit) {
     val resources=androidx.compose.ui.platform.LocalResources.current
     PlayerChoice(label,options.map {it.first to resources.getString(it.second)},value,pick)
-}
-
-private fun android.content.res.AssetManager.readNativeNotices(path: String): String {
-    val children = list(path).orEmpty()
-    if (children.isEmpty()) return open(path).bufferedReader().use { it.readText() }
-    return children.sorted().joinToString("\n\n") { readNativeNotices("$path/$it") }
 }

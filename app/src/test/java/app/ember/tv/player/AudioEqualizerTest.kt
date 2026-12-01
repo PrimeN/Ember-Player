@@ -46,6 +46,22 @@ class AudioEqualizerTest {
         for (i in 2..5) assertEquals(input[i], monoFront[i], .00001f)
     }
 
+    @Test fun dialogueBoostRaisesOnlyTheCentreAndReservesHeadroom() {
+        val effects = AudioEffects(dialogue = 6)
+        val surround = FloatArray(6) { .5f }
+        AudioDsp(48000, 6, effects).frame(surround)
+        assertEquals(.5f, surround[2], .00001f)
+        assertTrue(surround[0] in 0.24f..0.26f)
+        assertEquals(surround[0], surround[4], .00001f)
+
+        val stereo = FloatArray(2) { .5f }
+        AudioDsp(48000, 2, effects).frame(stereo)
+        assertArrayEquals(floatArrayOf(.5f, .5f), stereo, .00001f)
+        assertTrue(effects.nativeFilters(6, 2).contains("aresample=center_mix_level="))
+        assertEquals("", effects.nativeFilters(6, 6))
+        assertEquals("", effects.nativeFilters(2, 2))
+    }
+
     @Test fun manualEqChangesTheIntendedFrequencyWithoutClipping() {
         val effects = AudioEffects().band(5, 12)
         fun energy(frequency: Int): Double {

@@ -32,7 +32,6 @@ import androidx.media3.common.util.Util;
 import androidx.media3.decoder.CryptoConfig;
 import androidx.media3.decoder.DecoderException;
 import androidx.media3.exoplayer.ExoPlaybackException;
-import androidx.media3.exoplayer.audio.AudioCapabilities;
 import androidx.media3.exoplayer.audio.AudioRendererEventListener;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DecoderAudioRenderer;
@@ -251,7 +250,7 @@ public class IamfAudioRenderer extends DecoderAudioRenderer<IamfDecoder> {
       audioSink.setAudioAttributes(newAttributes);
       return;
     }
-    AudioAttributes.Builder attributesBuilder = newAttributes.buildUpon();
+    AudioAttributes.Builder attributesBuilder = copyAttributes(newAttributes);
     AudioAttributes audioAttributes =
         attributesBuilder.setIsContentSpatialized(isContentSpatialized).build();
     audioSink.setAudioAttributes(audioAttributes);
@@ -270,10 +269,19 @@ public class IamfAudioRenderer extends DecoderAudioRenderer<IamfDecoder> {
       return;
     }
     AudioAttributes.Builder attributesBuilder =
-        oldAttributes != null ? oldAttributes.buildUpon() : new AudioAttributes.Builder();
+        oldAttributes != null ? copyAttributes(oldAttributes) : new AudioAttributes.Builder();
     AudioAttributes audioAttributes =
         attributesBuilder.setIsContentSpatialized(isContentSpatialized).build();
     audioSink.setAudioAttributes(audioAttributes);
+  }
+
+  private static AudioAttributes.Builder copyAttributes(AudioAttributes attributes) {
+    return new AudioAttributes.Builder()
+        .setUsage(attributes.usage)
+        .setContentType(attributes.contentType)
+        .setFlags(attributes.flags)
+        .setAllowedCapturePolicy(attributes.allowedCapturePolicy)
+        .setSpatializationBehavior(attributes.spatializationBehavior);
   }
 
   private boolean isCurrentOutputLayoutBinaural() {
@@ -285,15 +293,11 @@ public class IamfAudioRenderer extends DecoderAudioRenderer<IamfDecoder> {
     if (requestedOutputLayout != IamfUtil.OUTPUT_LAYOUT_UNSET) {
       return requestedOutputLayout;
     }
-    AudioCapabilities audioCapabilities = audioSink.getAudioCapabilities();
-    if (audioCapabilities == null) {
-      Log.w(
-          TAG,
-          "AudioCapabilities from the AudioSink are null, using default stereo output layout.");
-      return IamfUtil.OUTPUT_LAYOUT_ITU2051_SOUND_SYSTEM_A_0_2_0; // Default to stereo.
-    }
-    return IamfUtil.getOutputLayoutForCurrentConfiguration(
-        audioCapabilities, enableIntegratedBinaural);
+    // The 1.8 sink does not expose channel-mask capabilities; retain stereo by default.
+    // Diagnostics and the PCM bridge use the actual channel count returned by the decoder.
+    return enableIntegratedBinaural
+        ? IamfUtil.OUTPUT_LAYOUT_BINAURAL
+        : IamfUtil.OUTPUT_LAYOUT_ITU2051_SOUND_SYSTEM_A_0_2_0;
   }
 
   private static int getEncodingForSampleType(@IamfDecoder.OutputSampleType int sampleType) {

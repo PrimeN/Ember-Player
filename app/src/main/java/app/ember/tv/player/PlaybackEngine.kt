@@ -48,6 +48,8 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
     val hdrRestoreFailure get() = compatibility?.surfaceRestoreFailure ?: previousHdrRestoreFailure
     private var mode=config().engine
     private var released=false
+    private var nativeStartupFallback = false
+    private var triedStandardAfterNative = false
     private var health:DecoderHealth?=if(config().rememberDecoderChoices)DecoderHealth.current() else null
     private val handler=Handler(Looper.getMainLooper())
     private val seekFlush:Runnable=Runnable {navigation.flush()}
@@ -57,7 +59,6 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
     private var stable:Runnable?=null
     private fun memoryKey()=source?.let {app.ember.tv.data.CachePolicy.digest("${it.key}|${it.filename.orEmpty()}|${it.audio!=null}")}
     private var videoWindow: PlaybackQualityWindow<DecoderCounters>? = null
-
     private fun DecoderCounters.frames(): FrameCount {
         ensureUpdated()
         return FrameCount(renderedOutputBufferCount, droppedBufferCount)
@@ -98,7 +99,10 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
     }
 
     private val stabilityListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) = restartQualityWindow()
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && active !== standard) nativeStartupFallback = false
+            restartQualityWindow()
+        }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             restartQualityWindow()
@@ -114,6 +118,7 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
         val current=native?.source ?: source ?: return null
         return current.copy(edition=if(native!=null)native.currentEdition ?: current.edition else null)
     }
+    fun recordManifestMime(mime: String) { source = source?.copy(mimeType = mime) }
     private fun key(method:Method)=method.name+method.parameterTypes.joinToString {it.name}
     private val common=Player::class.java.methods.associateBy(::key)
     val player:ExoPlayer=Proxy.newProxyInstance(ExoPlayer::class.java.classLoader,arrayOf(ExoPlayer::class.java)) { proxy,method,args ->
@@ -137,8 +142,10 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
                     val learned=if(config().rememberDecoderChoices)memoryKey()?.let {health?.engine(it)} else null
                     val restoredEdition=current?.edition!=null
                     val automatic=current?.urls?.firstOrNull()?.let {PlaybackEnginePolicy.nativeFirst(it,current.filename)}==true
-                    if(active===standard && (mode=="compatibility" || mode=="auto" && (restoredEdition || learned=="compatibility" || learned==null&&automatic))) {
+                    if(active===standard && (mode=="compatibility" || mode=="auto" && !triedStandardAfterNative && (restoredEdition || learned=="compatibility" || learned==null&&automatic))) {
+                        nativeStartupFallback = mode == "auto" && !restoredEdition
                         if(!switch(if(mode=="compatibility")app.ember.tv.R.string.ui_core_manual else if(restoredEdition)app.ember.tv.R.string.ui_core_feature else if(learned=="compatibility")app.ember.tv.R.string.ui_core_remembered else app.ember.tv.R.string.ui_core_format)) {
+                            nativeStartupFallback = false
                             selectionReason=app.ember.tv.R.string.ui_core_unavailable;standard.prepare()
                         }
                     } else {if(active===standard)selectionReason=if(mode!="auto")app.ember.tv.R.string.ui_core_manual else if(learned=="standard")app.ember.tv.R.string.ui_core_remembered else app.ember.tv.R.string.ui_core_default;active.prepare()};null}
@@ -168,6 +175,8 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
         PlaybackSeeking.seek(standard,target,fast)
     }
     fun configure(value:EngineSource) {
+        nativeStartupFallback = false
+        triedStandardAfterNative = false
         navigation.cancel()
         clearQualityWindow()
         cancelTrackRestore()
@@ -178,40 +187,45 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
         source=value;recovery.reset();selectionReason=if(mode=="auto")app.ember.tv.R.string.ui_core_default else app.ember.tv.R.string.ui_core_manual
     }
     fun mode(value:String) {
+        nativeStartupFallback = false
         mode=value
         if(value=="auto")selectionReason=app.ember.tv.R.string.ui_core_retained
         else if(value=="standard"&&active===standard || value=="compatibility"&&active!==standard)selectionReason=app.ember.tv.R.string.ui_core_manual
         if (value == "compatibility" && active === standard) {
             if (!switch(app.ember.tv.R.string.ui_core_manual, manual = true)) selectionReason = app.ember.tv.R.string.ui_core_unavailable
         } else if (value == "standard" && active !== standard) {
-            val outgoing = active
-            val position = navigation.target ?: outgoing.currentPosition
-            val wanted = outgoing.playWhenReady
-            val parameters = outgoing.playbackParameters
-            val volume = outgoing.volume
-            val repeat = outgoing.repeatMode
-            val tracks = outgoing.trackSelectionParameters
-            navigation.cancel()
-            clearQualityWindow()
-            returnToStandard()
-            selectionReason = app.ember.tv.R.string.ui_core_manual
-            standard.trackSelectionParameters = tracks.buildUpon().also { builder ->
-                // Backend track groups have different IDs. Retain the remembered Standard overrides
-                // until its groups can be used to map the new selection.
-                for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
-                    builder.clearOverridesOfType(type)
-                    standard.trackSelectionParameters.overrides.values.firstOrNull { it.type == type }?.let(builder::addOverride)
-                }
-            }.build()
-            restoreTrackSelection(tracks)
-            standard.seekTo(position)
-            standard.playbackParameters = parameters
-            standard.volume = volume
-            standard.repeatMode = repeat
-            standard.playWhenReady = wanted
-            standard.prepare()
-            changed(false)
+            resumeStandard(app.ember.tv.R.string.ui_core_manual)
         }
+    }
+
+    private fun resumeStandard(reason: Int) {
+        val outgoing = active
+        val position = navigation.target ?: outgoing.currentPosition
+        val wanted = outgoing.playWhenReady
+        val parameters = outgoing.playbackParameters
+        val volume = outgoing.volume
+        val repeat = outgoing.repeatMode
+        val tracks = outgoing.trackSelectionParameters
+        navigation.cancel()
+        clearQualityWindow()
+        returnToStandard()
+        selectionReason = reason
+        standard.trackSelectionParameters = tracks.buildUpon().also { builder ->
+            // Backend track groups have different IDs. Retain the remembered Standard overrides
+            // until its groups can be used to map the new selection.
+            for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
+                builder.clearOverridesOfType(type)
+                standard.trackSelectionParameters.overrides.values.firstOrNull { it.type == type }?.let(builder::addOverride)
+            }
+        }.build()
+        restoreTrackSelection(tracks)
+        standard.seekTo(position)
+        standard.playbackParameters = parameters
+        standard.volume = volume
+        standard.repeatMode = repeat
+        standard.playWhenReady = wanted
+        standard.prepare()
+        changed(false)
     }
 
     private fun returnToStandard() {
@@ -286,9 +300,16 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
         PlaybackEnginePolicy.preservesAudio(audio?.sampleMimeType, protectedAudio(audio))
 
     fun recover(error: PlaybackException): Boolean {
-        if (active !== standard || !PlaybackRoutePlanner.canSwitchCore(
-                PlaybackFailureClassifier.classify(error), mode == "auto", preservesStandardAudio(selectedAudio()),
-            )) return false
+        val failure = PlaybackFailureClassifier.classify(error)
+        if (active !== standard) {
+            if (mode != "auto" || !nativeStartupFallback || !failure.changesCore) return false
+            nativeStartupFallback = false
+            triedStandardAfterNative = true
+            memoryKey()?.let { health?.forgetEngine(it) }
+            resumeStandard(app.ember.tv.R.string.ui_core_recovery)
+            return true
+        }
+        if (!PlaybackRoutePlanner.canSwitchCore(failure, mode == "auto", preservesStandardAudio(selectedAudio()))) return false
         return switch(app.ember.tv.R.string.ui_core_recovery)
     }
 
@@ -298,7 +319,7 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
         if (mode == "auto" && reason in setOf(app.ember.tv.R.string.ui_core_recovery, app.ember.tv.R.string.ui_core_remembered,
                 app.ember.tv.R.string.ui_core_format, app.ember.tv.R.string.ui_core_styled_subtitles)) {
             val c = config()
-            if (!recoveryAllowed() || c.tunneling || c.ffmpegVideo in setOf("always", "off") ||
+            if (triedStandardAfterNative || !recoveryAllowed() || c.tunneling || c.ffmpegVideo in setOf("always", "off") ||
                 c.ffmpeg in setOf("prefer", "off") ||
                 c.decoderRules.preference(current.urls.firstOrNull().orEmpty(), standard.videoFormat?.sampleMimeType,
                     current.filename) !in setOf("inherit", "auto")) return false

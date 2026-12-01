@@ -1079,4 +1079,16 @@
     <string name="ui_hdr_output_configured">Surface configured; display output unverified</string>
     <string name="ui_hdr_display_support">Display supports requested signal</string>
     <string name="ui_hdr_tone_mapping_active">HDR-to-SDR tone mapping active</string>
+    <string name="ui_passthrough_profile">Passthrough profile</string>
+    <string name="ui_selected_passthrough_formats">Selected formats</string>
+    <string name="ui_retry_blocked_passthrough">Retry blocked passthrough formats</string>
+    <string name="ui_arc_soundbar">ARC soundbar</string>
+    <string name="ui_iec_surround_experimental">IEC surround output (experimental)</string>
+    <string name="ui_preserve_decoded_surround">Keep surround channels when decoding</string>
+    <string name="ui_gpl_v3_playback_engines">GPL v3 — Nuvio, mpv and FFmpeg</string>
+    <string name="ui_native_playback_notices">Native playback notices</string>
+    <string name="ui_seek_thumbnails">Seek thumbnails</string>
+    <string name="ui_seek_thumbnails_uhd_hdr">Seek thumbnails for 4K and HDR streams</string>
+    <string name="ui_dialogue_boost">Dialogue boost</string>
+    <string name="ui_dialogue_boost_help">Raises the centre channel in decoded 5.1 or 7.1. In Compatibility mode it works when mixing to stereo.</string>
 </resources>

@@ -21,15 +21,12 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import app.ember.tv.data.Prefs
 import app.ember.tv.player.PlaybackItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
 
 /**
  * Full-screen player built on Media3 ExoPlayer.
@@ -58,13 +55,24 @@ class PlayerActivity : ComponentActivity() {
     @Volatile internal var hdr10PlusMetadata = false
     internal var platformSession: PlatformPlaybackSession? = null
 
-    // Media links can redirect and high-bitrate sources may need longer timeouts.
-    internal val httpFactory by lazy {
-        DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(prefs.playbackConfig.stream.normalized().connectSeconds*1000)
-            .setReadTimeoutMs(prefs.playbackConfig.stream.normalized().readSeconds*1000)
-            .setUserAgent(app.ember.tv.data.HttpIdentity.userAgent)
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal fun streamDataSources(url: String? = null, hasSeparateAudio: Boolean = false): androidx.media3.datasource.DataSource.Factory {
+        val plan = config.stream.normalized()
+        val http = app.ember.tv.player.nuvio.PlaybackHttp.factory(
+            plan.connectSeconds, plan.readSeconds, sourceHeaders,
+            onlyFor = intent.getStringExtra(PlayRequest.EXTRA_URL).takeIf { externalHttp },
+        )
+        val uri = url?.let(android.net.Uri::parse)
+        val path = uri?.path.orEmpty().lowercase(java.util.Locale.ROOT)
+        val upstream = if (!externalHttp && !hasSeparateAudio && uri?.scheme in setOf("http", "https") &&
+            (path.endsWith(".mp4") || path.endsWith(".m4v"))) {
+            app.ember.tv.player.nuvio.ParallelRangeDataSource.Factory(
+                http, parallelConnections = 1, chunkSize = 8L * 1024 * 1024,
+                prefetchDepthChunks = 2, allowContinuationReopen = false,
+            )
+        } else http
+        val factory = androidx.media3.datasource.DefaultDataSource.Factory(this, upstream)
+        return if (url != null && !hasSeparateAudio) manifestHint?.wrap(factory) ?: factory else factory
     }
 
     internal var queueId:String?=null
@@ -131,12 +139,25 @@ class PlayerActivity : ComponentActivity() {
     internal lateinit var config: PlaybackConfig
     internal var audioPicked = false
     internal var modeApplied = false
+    internal var displaySettle: kotlinx.coroutines.Job? = null
+    internal var displayWasPlaying = false
+    internal var preferredModeBeforePlayback: Int? = null
+    @Volatile internal var frameCadence = FrameCadence()
     internal var videoDecoder: String? = null
     internal var decoderLearned=false
     internal var audioDecoder: String? = null
     internal var standardAudioTrack: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig? = null
     internal lateinit var info: TextView
     /** Info and subtitle panel (Info, Menu or Guide). */
+    internal val nuvioGuard = NuvioPlaybackGuard()
+    internal val nuvioTicker = object : Runnable {
+        override fun run() {
+            if (isFinishing || player == null) return
+            nuvioWatchdogTick()
+            handler.postDelayed(this, NuvioPlaybackGuard.TICK_MS)
+        }
+    }
+    internal var assHandler: com.nuvio.tv.libass.media.AssHandler? = null
     internal lateinit var panel: android.widget.ScrollView
     internal lateinit var subStatus: TextView
     internal lateinit var subList: LinearLayout
@@ -211,6 +232,7 @@ class PlayerActivity : ComponentActivity() {
         subtitleUpdatesStarted=true
         backgroundStage?.let(BackgroundAudioService::cancelStage);backgroundStage=null
         if(::prefs.isInitialized && !contentPlaybackAllowed()){endPlayback();finish();return}
+        if (player != null) handler.postDelayed(nuvioTicker, NuvioPlaybackGuard.TICK_MS)
         userLeft = false
         if (!keptAlive) return
         keptAlive = false
@@ -269,7 +291,7 @@ class PlayerActivity : ComponentActivity() {
     // ---- advanced controls (Settings > Player > Player look) ----
     internal val controls = ControlsState {updateBackHandler()}
     internal var advanced = false
-    internal var playerInterface = PlayerInterfaces.GLASS
+    internal var playerInterface = PlayerInterfaces.EMBER
     internal val playerLayoutStyle: String
         get() = PlayerInterfaces.layoutStyle(playerInterface)
     internal val hideControls = Runnable {
@@ -361,6 +383,11 @@ class PlayerActivity : ComponentActivity() {
     internal var bandwidth = 0L
     internal var loadSpeed = 0L
     internal var dropped = 0
+    internal var audioUnderruns = 0
+    internal var statsAudioSink: app.ember.tv.player.nuvio.PlaybackSpeedAwareAudioSink? = null
+    internal var streamLoadErrors = 0
+    internal var measuredFrameRate: Float? = null
+    internal val statsCpu = PlaybackCpuSample()
 
     internal val speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f, 4f)
     /** Volume boost steps in millibels (+3, +6, +9, +12 dB). */
@@ -377,7 +404,9 @@ class PlayerActivity : ComponentActivity() {
     /** The address being played, for reading MKV chapters. */
     internal var currentUrl: String? = null
     /** The current link was retried as HLS after ExoPlayer could not read it as a file. */
-    internal var triedAsHls = false
+    internal var externalHttp = false
+    internal var manifestHint: AdaptiveManifestHint? = null
+    internal var triedAdaptiveManifest = false
 
     internal val statsTicker = object : Runnable {
         override fun run() {
@@ -592,6 +621,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        cancelDisplayMatch(restorePlayback = true)
         subtitleUpdatesStarted=false
         touchControls?.cancel()
         super.onStop()
@@ -604,6 +634,7 @@ class PlayerActivity : ComponentActivity() {
         handler.removeCallbacks(subtitleVideoFrame)
         handler.removeCallbacks(markerTicker)
         handler.removeCallbacks(controlsTicker)
+        handler.removeCallbacks(nuvioTicker)
         handler.removeCallbacks(hideControls)
         handler.removeCallbacks(statsTicker)
         if(pictureInPictureEntered && !isChangingConfigurations){

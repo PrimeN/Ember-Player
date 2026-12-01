@@ -1,0 +1,24 @@
+Ember Launcher playback sources and dependencies
+https://github.com/PrimeN/Ember-Launcher/tree/303972aee7b74beb3889f47822d7abdd4b5ff825
+
+NuvioTV playback code is distributed under the GNU General Public License v3.
+Media3's relocated and forked components are derived from the Android Open
+Source Project under the Apache License 2.0. OpenDML AVI and Matroska sources
+retain their original notices. Nuvio's Media3 fork build sources are available
+from the feature/nuvio-engine-config-api branch of halibiram/media.
+https://github.com/NuvioMedia/NuvioTV
+https://github.com/halibiram/media/tree/feature/nuvio-engine-config-api
+
+FFmpeg audio for Media3 links FFmpeg n7.0.2 under the LGPL. The separate mpv
+FFmpeg build uses GPL configuration. The Android wrapper and its dependency
+build scripts are available at the v0.2.2 source tag.
+https://ffmpeg.org/legal.html
+https://github.com/abdallahmehiz/mpv-android/tree/v0.2.2
+
+The nuvio-libass JNI overlay derives from NuvioTV, Plezy and libass-android.
+The libass project distributes libass under its ISC license.
+https://github.com/libass/libass/blob/master/COPYING
+
+Dolby Vision RPU handling uses libdovi from dovi_tool and the JNI bridge in
+Ember's source tree.
+https://github.com/quietvoid/dovi_tool

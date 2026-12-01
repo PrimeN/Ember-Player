@@ -3,7 +3,6 @@ package app.ember.tv.player
 import android.widget.FrameLayout
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun PlayerActivity.installTouchControls() {

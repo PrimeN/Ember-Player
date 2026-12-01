@@ -23,8 +23,8 @@ import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.exoplayer.MediaExtractorCompat
 import androidx.media3.exoplayer.audio.IamfUtil
-import androidx.media3.inspector.MediaExtractorCompat
 import app.ember.player.PrivateMedia
 import app.ember.tv.data.Subtitles
 import kotlinx.coroutines.currentCoroutineContext

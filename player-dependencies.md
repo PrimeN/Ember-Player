@@ -3,23 +3,24 @@
 ## Direct dependencies
 
 All versions are pinned in `app/build.gradle.kts`.
-No new API key, account, repository secret, NDK installation or manually supplied
-native binary is required for an ordinary Gradle build.
+Gradle compiles the Dolby Vision JNI bridge with Android NDK 29.0.14206865
+and CMake 3.22.1. Playback requires no API key or account.
 
 | Dependency | Version | Purpose |
 |---|---|---|
-| AndroidX Media3 RTSP | 1.11.1 | RTSP source handling |
-| AndroidX Media3 SmoothStreaming | 1.11.1 | SmoothStreaming manifests/segments |
-| `dev.jdtech.mpv:libmpv` | 1.1.0 | Manually selectable mpv core and native libass captions |
+| AndroidX Media3 RTSP | 1.8.0 | RTSP source handling |
+| AndroidX Media3 SmoothStreaming | 1.8.0 | SmoothStreaming manifests/segments |
+| `io.github.abdallahmehiz:mpv-android-lib` | 0.2.2 | Manually selectable mpv core and native libass captions |
 | `com.hierynomus:smbj` | 0.15.0 | Encrypted/signed SMB3 file access |
 | `com.rapid7.client:dcerpc` | 0.12.13 | Authenticated SMB share enumeration |
 | `commons-io:commons-io` / `org.apache.commons:commons-lang3` | 2.22.0 / 3.22.0 | RPC I/O and value helpers |
 | `com.github.mwiede:jsch` | 2.28.8 | SFTP with a pinned host key |
 | `commons-net:commons-net` | 3.13.0 | FTP and certificate-verified FTPS |
 
-Media3 core/UI/HLS/DASH use **1.11.1**. Nextlib **1.11.1-0.19.0** bundles
-AV1/dav1d and libass 0.17.5 for authored ASS in Standard playback. Media3 includes an AVI extractor; the compatibility
-engine provides another route for variants the normal pipeline cannot handle.
+Player uses Ember Launcher's Media3 1.8.0 fork for the core, HLS, extraction and
+data sources. Launcher incorporates the Nuvio playback engine with FFmpeg audio,
+libgav1 video, libass subtitles and libdovi conversion. Stock modules such as
+Media3 Session and Transformer target the same 1.8.0 ABI.
 
 SMBJ's runtime dependencies resolve to SLF4J API 2.0.18, Bouncy Castle 1.85.2, mbassador
 1.3.0 and asn-one 0.6.0. Commons IO is pinned to 2.22.0. SMBJ-RPC uses the existing SMBJ 0.15.0 transport; its older transitive dependencies are not imported. Gradle resolves these;
@@ -46,71 +47,55 @@ under `app/build/android-smb-rpc/`. No generated JAR is committed. Removing that
 directory and rebuilding reproduces it from the pinned artifact. A unit test
 exercises a malformed RPC response through the adapted exception path.
 
-## Independent FFmpeg bundles must remain separate
+## Playback behaviour from Launcher beta
 
-Nextlib and libmpv 1.1.0 both use `LIBAVCODEC_63` / `LIBAVUTIL_61`, but ship
-independently configured FFmpeg builds. Keep their private dependency namespaces
-separate; matching major symbol versions do not make the bundles interchangeable. `IsolateMpvNative` instead produces a deterministic AAR in
-`app/build/isolated-mpv/`, changing only same-length native library-name strings,
-JNI loader constants, and the JNI verbose log format. Symbol ABI versions, offsets,
-JNI class/method names and executable instructions are preserved.
+Player follows the engine changes through [Launcher beta 4112e4b](https://github.com/PrimeN/Ember-launcher-beta/commit/4112e4b8f0d39280368527c31699171492bc9037)
+and keeps the later main-repository fix for unlabelled Dolby Vision profile 8 MKVs. The port uses
+the same Media3 binaries and Dolby Vision extractors, uses the bitrate-aware loading policy with
+Player’s per-source settings, and applies Launcher's display cadence selection and HDMI settling.
+AVI and H.264 corrections, the late-frame and startup watchdogs, libass, the optional IEC surround
+sink, dialogue boost and passthrough recovery also run in Player. Player retains its aligned IAMF
+decoder and single-reader intake for external HTTP handoffs. The app that supplies an external URL
+continues to own source selection and renewal.
 
-- Upstream AAR SHA256:
-  `20fd972e70d8e73bf8900d911f3ae0eeae354606baeb0fe58caa1a6380e196aa`
-- Native library filenames/SONAME/DT_NEEDED strings get private `libem…` names.
-- Java's `mpv` / `player` loader constants become `emv` / `emplay`.
-- The JNI verbose log literal no longer emits arbitrary mpv message text, which can
-  contain signed URLs. No raw log observer is registered. Diagnostics show format,
-  engine, decoder and audio-output fields, never transport URLs or account fields.
-- The task refuses an unexpected artifact hash, loader layout or log format. A future
-  dependency upgrade requires reviewing those transformations again.
-- `scripts/verify-player-native.py` checks loader names, dependencies, ABI versions,
-  both ARM architectures, and **64-bit** 16 KiB ELF load-segment alignment. 32-bit
-  libraries are packaged but are not claimed to have 16 KiB alignment.
-- `app/proguard-rules.pro` preserves JNI observers/classes, reflective SFTP/crypto
-  implementations and SMB event handlers for release shrinking. Optional desktop
-  Kerberos/agent/logging/EL references are scoped out; SMB explicitly uses NTLM
-  password authentication. An APK/device load remains part of later acceptance.
+## Native packaging and source
 
-The native audit resolves versioned FFmpeg and C++ imports through each library's
-own dependency tree, including the packaged C++ runtime. CI also checks the final APK.
+- Employed binaries and playback sources come from
+  [Ember Launcher 1.5.0](https://github.com/PrimeN/Ember-Launcher/tree/303972aee7b74beb3889f47822d7abdd4b5ff825),
+  including its [playback dependency inventory](https://github.com/PrimeN/Ember-Launcher/blob/303972aee7b74beb3889f47822d7abdd4b5ff825/player-dependencies.md).
+  Gradle checks the forked AARs and libdovi headers and archives against
+  `app/libs/checksums.sha256`.
+- The background seek thumbnail engine and cache come from
+  [Launcher’s seek-preview fix](https://github.com/PrimeN/Ember-Launcher/commit/474c6d36a685041435d4d8934a9303e2e2083c9a).
+  Player scopes the worker to one playback visit and uses its existing HTTP relay.
+- [NuvioTV](https://github.com/NuvioMedia/NuvioTV) supplies the Media3 fork and
+  associated playback code. Media3 is Apache 2.0, including the relocated AVI
+  and Matroska code. Nuvio's Media3 fork sources are in the
+  [media repository](https://github.com/halibiram/media/tree/feature/nuvio-engine-config-api).
+  The corresponding native code includes FFmpeg n7.0.2, libgav1, and
+  nuvio-libass, which draws on libass, Plezy and libass-android.
+- [mpv-android-lib 0.2.2](https://github.com/abdallahmehiz/mpv-android/tree/v0.2.2)
+  supplies per-instance libmpv. The Android wrapper is MIT and its FFmpeg and
+  mpv build configuration is GPLv3. Gradle checks the Maven AAR hash and
+  redacts the verbose JNI log format before packaging. The mpv FFmpeg libraries
+  are shared within mpv. Media3's `libffmpegJNI.so` links its own static FFmpeg.
+- [dovi_tool and libdovi](https://github.com/quietvoid/dovi_tool) provide the RPU
+  parser used through the Launcher JNI bridge in `app/src/main/cpp`.
+- Player retains the page-aligned IAMF Tools decoder and the Fraunhofer MPEG-H
+  decoder. Their source and redistributable notices accompany the app.
+- Other licenses include [SMBJ](https://github.com/hierynomus/smbj), Apache 2.0,
+  [JSch](https://github.com/mwiede/jsch), BSD style, and
+  [Commons Net](https://github.com/apache/commons-net), Apache 2.0.
 
-Example checks (Python 3 / `readelf` for the native audit):
+`app/proguard-rules.pro` preserves JNI classes, the decoder extension entry
+points, and the player proxy used for switching cores. The APK audit checks ARM
+ABI inventory, dependency linkage, JNI log redaction and arm64 16 KiB ELF
+alignment. It rejects the separate unaligned IAMF library from Launcher's AAR.
 
 ```sh
-gradle :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:mergeDebugNativeLibs
-python3 scripts/verify-player-native.py app/build/isolated-mpv/libmpv-1.1.0.aar
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+python3 scripts/verify-player-native.py --apk app/build/outputs/apk/debug/app-debug.apk
 ```
-
-These commands do not assemble an APK. Lint aborts on errors; release integrity checks also inspect the release lint report.
-
-## Source and license inventory
-
-The Android wrapper is MIT; that does not describe the whole native stack. The
-pinned build enables FFmpeg GPL/version3 and carries GPL obligations. License texts
-are bundled in `app/src/main/assets/licenses/`, and Settings → Legal links this
-inventory. When distributing binaries, provide the corresponding source, upstream
-sources/build scripts and Ember's local transformations together; an MIT label on
-the wrapper does not remove that requirement.
-
-- [libmpv Android v1.1.0 source](https://github.com/jarnedemeulemeester/libmpv-android/tree/85a2445098b7cba99576c2963b1417b17b4debdd),
-  including `buildscripts/include/depinfo.sh` and the native build scripts/patches.
-  The source ref is the release tag, not the newer repository main branch.
-- Release build inventory: mpv 0.42.0 (GPL), FFmpeg 9.0.2 (GPL/version3 enabled),
-  libass 0.17.5 (ISC), dav1d 1.5.4 (BSD), libplacebo 7.387.0 (LGPL), mbedTLS 3.6.7
-  (Apache), curl 8.23.0 (curl license), Lua 5.2.4 (MIT), FreeType 2.15.0 (FTL/GPL), fontconfig 2.18.3 (MIT),
-  FriBidi 1.0.18 (LGPL), HarfBuzz 15.1.0 (MIT style), libunibreak 8.0 (zlib),
-  libxml2 2.15.4 (MIT), and the Android NDK C++ runtime (Apache/LLVM exception).
-  The upstream bundle uses NDK 30.0.16248370; Ember's custom components retain
-  their pinned NDK 29.0.14206865 toolchain. Exact upstream patches/configuration
-  are in that release's build scripts.
-  The curl notice is bundled in `app/src/main/assets/licenses/curl-COPYING.txt`.
-- [Nextlib source matching 1.11.1-0.19.0](https://github.com/anilbeesetti/nextlib/tree/v1.11.1-0.19.0), GPLv3.
-  Its AAR packages the libass and font dependency notices under `assets/native-dependencies/`.
-- [Media3](https://github.com/androidx/media), Apache 2.0;
-  [SMBJ](https://github.com/hierynomus/smbj), Apache 2.0;
-  [JSch](https://github.com/mwiede/jsch), BSD style;
-  [Commons Net](https://github.com/apache/commons-net), Apache 2.0.
 
 ## Limits that still require device acceptance
 
@@ -125,14 +110,14 @@ server multipart transitions, receiver changes, USB providers and real network s
 There is no “all formats” guarantee: DRM/provider licenses, unsupported Dolby Vision
 layers, HDMI limits and CPU/GPU capacity remain real boundaries.
 
-Media3 playback integrates Media3's matching 1.11.1 Java/JNI extension and
+Media3 playback integrates the Launcher’s 1.8-compatible Java/JNI renderer and
 Fraunhofer r3.0.2 for ARM64/ARM32 only. No new Maven artifact is required. The
 complete unmodified Fraunhofer source archive, full license, native checksums,
 rebuild steps and wrapper changes are recorded in
 [the MPEG-H native directory](app/native/mpegh/README.md). The Media3 player
 can decode supported unencrypted MPEG-H to stereo PCM. Software preference
 changes renderer priority instead of
-forcing Nextlib's FFmpeg-only gate, so it retains MPEG-H and device-only AC-4
+forcing FFmpeg for every audio stream, so it retains MPEG-H and device-only AC-4
 fallbacks. TV decoders only continues to exclude software extensions. AC-4 still
 requires device support; no software AC-4 decoder is bundled. Media3 also
 supports unencrypted IAMF tracks in MP4 using Opus, FLAC or PCM. AAC-based IAMF,
@@ -176,7 +161,7 @@ Playback uses foreground video and picture-in-picture.
 Library indexing uses [SQLCipher for Android 4.20.0](https://github.com/sqlcipher/sqlcipher-android)
 with AndroidX SQLite 2.7.0. Its BSD license is included in About. The database key stays
 in the Keystore-backed secret store; the index can be rebuilt from saved folder grants.
-Clip export uses Media3 Transformer 1.11.1, under the same Apache 2.0 license as Media3.
+Clip export uses Media3 Transformer 1.8.0, under the same Apache 2.0 license as Media3.
 Release packaging continues to include ARM64 and ARM32 only.
 
 Direct FAT32 USB browsing uses [libaums core 0.10.0](https://github.com/magnusja/libaums),
@@ -191,7 +176,7 @@ DLNA discovery and controls use the app’s own local UDP/HTTP/XML implementatio
 
 ## GPU picture processing
 
-Media3's existing `media3-effect` dependency (1.11.1, already included through
+Media3's existing `media3-effect` dependency (1.8.0, already included through
 `media3-transformer`) supplies the Media3 engine's Lanczos resampler and colour
 adjustments. Ember's small gamma/detail pass is in `StandardPictureEffects.kt`.
 These effects use the existing GPU renderer; they do not add another decoder.

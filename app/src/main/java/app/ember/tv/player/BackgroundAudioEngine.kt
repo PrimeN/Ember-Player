@@ -1,17 +1,14 @@
 package app.ember.tv.player
 
-import app.ember.tv.data.HttpIdentity
+import app.ember.tv.player.nuvio.PlaybackHttp
 
 import android.content.Context
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
 
 internal interface BackgroundAudioEngine {
     val player:Player
@@ -30,14 +27,18 @@ internal class AndroidBackgroundAudioEngine(context:Context,private val request:
     private val delay=Playback.AudioDelay()
     private val timing=AudioTiming(delay,::engineDelay)
     private val effects=AudioEffectState().apply {value=config.audioEffects}
-    private val http=DefaultHttpDataSource.Factory().setConnectTimeoutMs(config.stream.normalized().connectSeconds*1000).setReadTimeoutMs(config.stream.normalized().readSeconds*1000)
-        .setAllowCrossProtocolRedirects(true).setUserAgent(HttpIdentity.userAgent).setDefaultRequestProperties(request.source.headers)
-    private val factory=DefaultMediaSourceFactory(DefaultDataSource.Factory(app,http))
+    private fun mediaSources(source: EngineSource): androidx.media3.exoplayer.source.DefaultMediaSourceFactory {
+        val plan = config.stream.normalized()
+        val http = PlaybackHttp.factory(plan.connectSeconds, plan.readSeconds, source.headers,
+            onlyFor = source.urls.firstOrNull().takeIf { source.externalHttp })
+        return Playback.mediaSources(DefaultDataSource.Factory(app, http))
+    }
+
     private val standard=ExoPlayer.Builder(app,Playback.Renderers(app,config,delay,choice,manager,effects))
         .setTrackSelector(DefaultTrackSelector(app))
         .setLoadControl(Playback.loadControl(config,app))
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true)
-        .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).setMediaSourceFactory(factory).build()
+        .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
     private var boost:android.media.audiofx.LoudnessEnhancer?=null
     private var boostSession=0
     private val engine=PlaybackEngine(app,standard,{config.copy(passthrough=config.passthrough&&!choice.pcm)}) {native->
@@ -71,7 +72,8 @@ internal class AndroidBackgroundAudioEngine(context:Context,private val request:
         choice.pcm = !config.passthrough
         engine.configure(source)
         val media=MediaItem.Builder().setUri(source.urls.first()).setMediaId(source.key)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(source.title).build()).apply {PlaybackErrors.mimeHint(source.urls.first())?.let(::setMimeType)}.build()
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(source.title).build()).setMimeType(source.mimeType ?: PlaybackErrors.mimeHint(source.urls.first())).build()
+        val factory = mediaSources(source)
         val content=factory.createMediaSource(media)
         if(source.audio!=null)engine.player.setMediaSource(MergingMediaSource(content,factory.createMediaSource(MediaItem.fromUri(source.audio))))
         else engine.player.setMediaSource(content)

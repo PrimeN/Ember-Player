@@ -1,5 +1,6 @@
 package app.ember.tv.player
 
+import androidx.media3.common.MimeTypes
 import app.ember.tv.data.Net
 import app.ember.tv.data.SubtitleFiles
 import okhttp3.*
@@ -15,7 +16,9 @@ import javax.xml.transform.stream.StreamResult
  * Adaptive manifests are rewritten to the same transport, including DASH templates.
  * Bodies and credentials never enter a disk cache or exported diagnostics.
  */
-internal class NativeHttpTransport(private val headers:Map<String,String>,origins:List<String>,private val mapAddress:(String)->String={it},private val receiverMode:Boolean=false,private val representations:(Set<String>,Set<String>)->Unit={_,_->},private val timing:StreamConfig=StreamConfig()):Closeable {
+internal class NativeHttpTransport(private val headers:Map<String,String>,origins:List<String>,private val mapAddress:(String)->String={it},private val receiverMode:Boolean=false,private val representations:(Set<String>,Set<String>)->Unit={_,_->},private val timing:StreamConfig=StreamConfig(),
+    manifestTypes: Map<String, String> = emptyMap(),
+):Closeable {
     private val relay=MediaRelay()
     private val active=ConcurrentHashMap.newKeySet<Call>()
     private val bases=ConcurrentHashMap<String,String>()
@@ -24,6 +27,10 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Metadata>?)=size>256
     }
     private val authOrigins=origins.mapNotNull {runCatching {it.toHttpUrl().let(::origin)}.getOrNull()}.toSet()
+    private val declaredManifests = manifestTypes.mapNotNull { (raw, mime) ->
+        val url = runCatching { raw.toHttpUrl().newBuilder().fragment(null).build() }.getOrNull()
+        if (url != null && mime in setOf(MimeTypes.APPLICATION_M3U8, MimeTypes.APPLICATION_MPD)) url to mime else null
+    }.toMap()
     private val http=Net.client(timing.normalized().connectSeconds.toLong(),timing.normalized().readSeconds.toLong()).newBuilder().cache(null).followRedirects(false).followSslRedirects(false).build()
     @Volatile private var closed=false
     @Volatile var failureCode:Int?=null;private set
@@ -66,8 +73,8 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
             }
         };error("Too many media redirects.")
     }
-    private fun manifest(url:HttpUrl,fetched:Response?=null):RemoteMedia {
-        var final=url;var useDash=url.encodedPath.endsWith(".mpd",true)
+    private fun manifest(url:HttpUrl,fetched:Response?=null,declaredMime:String?=null):RemoteMedia {
+        var final=url;var useDash=declaredMime == MimeTypes.APPLICATION_MPD || url.encodedPath.endsWith(".mpd",true)
         val bytes=(fetched ?: request(url)).use {response->
             check(response.isSuccessful);final=response.request.url
             val type=response.header("Content-Type").orEmpty()
@@ -101,7 +108,8 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
     private fun resource(url:HttpUrl):RemoteMedia=object:RemoteHttpMedia {
         override fun response(range:String?,head:Boolean):RemoteHttpResponse {
             check(!closed)
-            if(isManifest(url))return manifestResponse(manifest(url),range,head)
+            val declaredMime = declaredManifests[url]
+            if (declaredMime != null || isManifest(url)) return manifestResponse(manifest(url, declaredMime = declaredMime),range,head)
             val cached=synchronized(metadata){metadata[url.toString()]}
             if(head&&range==null&&cached!=null)return RemoteHttpResponse(200,cached.length,cached.mime,acceptsRanges=cached.acceptsRanges)
             var response=request(url,head,range)
@@ -130,7 +138,7 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
         val resolved=base.resolve(value)?:error("Invalid manifest reference.")
         return expose(resolved.toString())
     }
-    internal fun hls(text:String,base:HttpUrl):String=text.lineSequence().joinToString("\n") {line->
+    internal fun hls(text:String,base:HttpUrl):String=text.removePrefix("\uFEFF").lineSequence().joinToString("\n") {line->
         when {line.isBlank()->line;!line.startsWith('#')->mapped(base,line.trim())
             else->Regex("URI=\"([^\"]+)\"").replace(line){"URI=\"${mapped(base,it.groupValues[1])}\""}}
     }

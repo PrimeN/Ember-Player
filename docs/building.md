@@ -7,6 +7,7 @@
 | Java | JDK 21 |
 | Gradle | 9.8.2 (included wrapper) |
 | Android compile platform | API 37 |
+| Android NDK / CMake | 29.0.14206865 / 3.22.1 |
 | Android target | Android 16 / API 36 |
 | Minimum Android version | Android 10 / API 29 |
 | Packaged processors | `arm64-v8a` and `armeabi-v7a` |
@@ -36,7 +37,7 @@ For the optimized build and static checks:
 
 ```sh
 ./gradlew testDebugUnitTest assembleRelease lintRelease
-python3 scripts/verify-player-native.py app/build/isolated-mpv/libmpv-1.1.0.aar
+python3 scripts/verify-player-native.py --apk app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 Release builds use a PKCS12 signing keystore when `EMBER_KEYSTORE_FILE`,
@@ -120,10 +121,9 @@ under [Releases](https://github.com/PrimeN/Ember-Player/releases).
 
 ## Native components
 
-Ordinary Gradle builds use the checked-in ARM native components and pinned Maven
-dependencies; no NDK or separately obtained decoder SDK is required. Rebuilding
-the native components requires their documented toolchains, including NDK
-29.0.14206865 where specified.
+Gradle builds the Dolby Vision JNI bridge with the pinned Android NDK and CMake.
+Other native decoder libraries come from checked-in ARM artifacts or pinned Maven
+dependencies. Rebuild the native components with their documented toolchains.
 
 Follow [Playback dependencies and source](../player-dependencies.md) for the exact
 source revisions, checksums, licenses, patches and rebuild commands. Retain all

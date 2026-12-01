@@ -18,28 +18,32 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],application=Application::class)
 class AdvancedPlaybackRuntimeTest {
     private fun params(buffer:Long,rebuffer:Boolean=false)=LoadControl.Parameters(PlayerId.UNSET,Timeline.EMPTY,MediaPeriodId("media"),0,buffer,1f,true,rebuffer,C.TIME_UNSET,C.TIME_UNSET)
-    @Test fun allocatorBudgetStopsLoadingButDoesNotPreventStartingWithASmallBuffer() {
+    @Test fun shortBufferKeepsLoadingPastTheTargetUntilEnoughMediaIsAvailable() {
         val config=PlaybackConfig(stream=StreamConfig(custom=true,forwardMiB=8,rewindMiB=0,readAheadSeconds=20))
         val control=ReloadableLoadControl(config,{config}){StreamConfig.plan(it,128L*1024*1024,false)}
         control.onPrepared(PlayerId.UNSET)
         assertTrue(control.shouldContinueLoading(params(0)))
-        val allocator=control.getAllocator(PlayerId.UNSET)
-        val held=List(8*1024*1024/C.DEFAULT_BUFFER_SEGMENT_SIZE){allocator.allocate()}
-        assertFalse(control.shouldContinueLoading(params(0)))
+        val allocator=control.getAllocator()
+        val held=List(10*1024*1024/C.DEFAULT_BUFFER_SEGMENT_SIZE){allocator.allocate()}
+        assertTrue(control.shouldContinueLoading(params(0)))
         assertFalse(control.shouldStartPlayback(params(0)))
-        assertTrue(control.shouldStartPlayback(params(100000)))
+        assertTrue(control.shouldStartPlayback(params(5_000_000)))
+        assertFalse(control.shouldContinueLoading(params(5_000_000)))
         held.forEach(allocator::release);control.onReleased(PlayerId.UNSET)
     }
-    @Test fun preparingAgainReadsNewSettingsWithoutReplacingAllocatorOrKeepingBackBuffer() {
+    @Test fun preparingAgainReadsNewSettingsAndKeepsTheAllocatorAndLauncherBackBuffer() {
         var config=PlaybackConfig(stream=StreamConfig(custom=true,refillSeconds=5))
         val control=ReloadableLoadControl(config,{config}){StreamConfig.plan(it,512L*1024*1024,false)}
-        val allocator=control.getAllocator(PlayerId.UNSET)
+        val allocator=control.getAllocator()
         control.onPrepared(PlayerId.UNSET)
         assertFalse(control.shouldStartPlayback(params(2_000_000,true)))
         config=config.copy(stream=config.stream.copy(refillSeconds=1,pauseForBuffer=false))
         control.onPrepared(PlayerId.UNSET)
-        assertSame(allocator,control.getAllocator(PlayerId.UNSET));assertEquals(0L,control.getBackBufferDurationUs(PlayerId.UNSET))
-        assertTrue(control.shouldStartPlayback(params(100000,true)))
+        assertSame(allocator,control.getAllocator())
+        assertEquals(5_000_000L,control.getBackBufferDurationUs(PlayerId.UNSET))
+        assertTrue(control.retainBackBufferFromKeyframe(PlayerId.UNSET))
+        assertFalse(control.shouldStartPlayback(params(100_000,true)))
+        assertTrue(control.shouldStartPlayback(params(500_000,true)))
         assertFalse(control.shouldContinueLoading(params(600_000_000)))
         control.onReleased(PlayerId.UNSET)
     }

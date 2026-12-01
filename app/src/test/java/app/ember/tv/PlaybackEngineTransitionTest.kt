@@ -66,6 +66,44 @@ class PlaybackEngineTransitionTest {
         } finally {engine.player.release();if(created==0)candidate.release()}
     }
 
+    @Test fun automaticCompatibilityStartupFailureReturnsToMedia3Once() {
+        val context = RuntimeEnvironment.getApplication()
+        val standard = ExoPlayer.Builder(context).build()
+        val native = ExoPlayer.Builder(context).build()
+        val switches = mutableListOf<Boolean>()
+        var created = 0
+        val player = intercept(native) { name ->
+            when (name) {
+                "prepare" -> null
+                "getCurrentPosition" -> 42000L
+                else -> Unit
+            }
+        }
+        val engine = PlaybackEngine(context, standard, { PlaybackConfig(rememberDecoderChoices = false) },
+            compatibilityFactory = { _, _, _ -> created++; player }, changed = { switches += it })
+        try {
+            val url = "content://media/123"
+            engine.configure(EngineSource(listOf(url), "Film.wmv", "key", filename = "Film.wmv"))
+            engine.player.setMediaItem(MediaItem.fromUri(url))
+            engine.player.playbackParameters = PlaybackParameters(1.5f)
+            engine.player.prepare()
+            assertEquals(listOf(true), switches)
+            assertFalse(engine.recover(PlaybackException(null, null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)))
+            val unsupported = PlaybackException(null, null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
+            assertTrue(engine.recover(unsupported))
+            assertEquals(listOf(true, false), switches)
+            assertEquals(42000L, engine.player.currentPosition)
+            assertEquals(1.5f, engine.player.playbackParameters.speed)
+            assertEquals(url, engine.player.currentMediaItem?.localConfiguration?.uri?.toString())
+            assertFalse(engine.recover(unsupported))
+            engine.player.prepare()
+            assertEquals(1, created)
+        } finally {
+            engine.player.release()
+            if (created == 0) native.release()
+        }
+    }
+
     @Test fun automaticCoreReasonsDistinguishFormatRoutingAndErrorRecovery() {
         val context=RuntimeEnvironment.getApplication()
         for(nativeFormat in listOf(true,false)) {

@@ -61,6 +61,29 @@ class NativeTransportRequestsTest {
             assertEquals(listOf("GET /opaque","GET /opaque"),origin.requests.toList())
         }}
     }
+    @Test fun declaredManifestTypeKeepsAnOpaqueSignedPlaylistInsideTheRelay() {
+        Net.init(RuntimeEnvironment.getApplication())
+        Origin().use { origin ->
+            val source = "${origin.url}/download?auth=a%2Fb"
+            NativeHttpTransport(emptyMap(), listOf(source),
+                manifestTypes = mapOf(source to androidx.media3.common.MimeTypes.APPLICATION_M3U8)).use { transport ->
+                val connection = connection(transport.expose(source))
+                try {
+                    assertEquals("application/vnd.apple.mpegurl", connection.contentType)
+                    val lines = connection.inputStream.bufferedReader().use { it.readLines() }
+                    assertEquals("#EXTM3U", lines.first())
+                    val segment = lines.last { it.startsWith("http://") }
+                    assertTrue(segment.startsWith("http://127.0.0.1:"))
+                    assertFalse(segment.startsWith(origin.url))
+                    assertEquals("0123456789", URL(segment).readText())
+                    assertEquals(listOf("GET /download?auth=a%2Fb", "GET /part.ts"), origin.requests.toList())
+                } finally {
+                    connection.disconnect()
+                }
+            }
+        }
+    }
+
     @Test fun extensionlessPlaylistsApplyRangesToTheCompleteRewrittenManifest() {
         Net.init(RuntimeEnvironment.getApplication())
         Origin().use {origin->NativeHttpTransport(emptyMap(),listOf(origin.url)).use {transport->
@@ -117,11 +140,12 @@ class NativeTransportRequestsTest {
             if(start[0]=="HEAD") {
                 it.getOutputStream().write("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray());return@use
             }
-            val manifest=start[1] in listOf("/opaque","/live.m3u8")
-            val text=if(manifest)"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:${revision.incrementAndGet()}\n#EXTINF:5,\npart.ts\n" else if(start[1].contains("size=short"))"abc" else "0123456789"
+            val opaque = start[1].startsWith("/download?")
+            val manifest=opaque || start[1] in listOf("/opaque","/live.m3u8")
+            val text=if(manifest)(if (opaque) "\uFEFF" else "") + "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:${revision.incrementAndGet()}\n#EXTINF:5,\npart.ts\n" else if(start[1].contains("size=short"))"abc" else "0123456789"
             val bytes=text.toByteArray();val range=ByteRange.parse(headers["range"],bytes.size.toLong())!!
             val part=bytes.copyOfRange(range.start.toInt(),range.end.toInt()+1);val partial=headers["range"]!=null
-            val response="HTTP/1.1 ${if(partial)"206 Partial Content" else "200 OK"}\r\nContent-Type: ${if(manifest)"application/vnd.apple.mpegurl" else "video/mp2t"}\r\nContent-Length: ${part.size}\r\nConnection: close\r\n"+(if(partial)"Content-Range: bytes ${range.start}-${range.end}/${if(unknownTotal)"*" else bytes.size}\r\n" else "")+"\r\n"
+            val response="HTTP/1.1 ${if(partial)"206 Partial Content" else "200 OK"}\r\nContent-Type: ${if(opaque)"text/plain" else if(manifest)"application/vnd.apple.mpegurl" else "video/mp2t"}\r\nContent-Length: ${part.size}\r\nConnection: close\r\n"+(if(partial)"Content-Range: bytes ${range.start}-${range.end}/${if(unknownTotal)"*" else bytes.size}\r\n" else "")+"\r\n"
             it.getOutputStream().apply {write(response.toByteArray());write(part);flush()}
         }
         override fun close(){closed=true;socket.close();workers.shutdownNow()}

@@ -30,7 +30,7 @@ class PlayerSettingsUiTest {
     }
     @Test fun controlStylePickerPersistsTheSelectedPlayerInterface() {
         category("Playback")
-        compose.onNodeWithText("Controls · Glass").performSemanticsAction(SemanticsActions.OnClick){it()}
+        compose.onNodeWithText("Controls · Ember").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.onNodeWithContentDescription("Streaming").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.runOnIdle {assertEquals("streaming",Prefs(RuntimeEnvironment.getApplication()).playbackConfig.playerInterface)}
         compose.onNodeWithText("Controls · Streaming").assertExists()

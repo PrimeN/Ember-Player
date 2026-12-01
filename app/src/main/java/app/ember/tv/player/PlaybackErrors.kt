@@ -57,6 +57,13 @@ internal object PlaybackErrors {
     /** The sound output failed (often pass-through the receiver refused): decoded PCM may work. */
     fun audioOutput(code: Int) = PlaybackFailureClassifier.classify(code)==PlaybackFailure.AUDIO_OUTPUT
 
+    fun adaptiveMime(type: String?): String? = when (type?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT)) {
+        "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl" -> MimeTypes.APPLICATION_M3U8
+        "application/dash+xml" -> MimeTypes.APPLICATION_MPD
+        "application/vnd.ms-sstr+xml" -> MimeTypes.APPLICATION_SS
+        else -> null
+    }
+
     /**
      * The stream type a link names, for links ExoPlayer cannot tell from their extension: HLS for a
      * path with .m3u8 or a query asking for it (Xtream's output=m3u8), DASH for .mpd. Null lets the

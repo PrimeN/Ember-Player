@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,9 +32,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -369,20 +373,63 @@ private fun TabBar(s: ControlsState, modifier: Modifier) {
 
 // ---- playback stats ----
 
-/** Playback stats over the video, top left (Options > Video > Playback stats). */
+/** Launcher’s grouped stream HUD, stacked where two columns would crowd the values. */
 @Composable
 fun StatsHud(s: ControlsState) {
     if (s.stats.isEmpty()) return
-    Column(
-        Modifier.padding(start = 48.dp, top = if (s.visible) 112.dp else 32.dp)
-            .clip(RoundedCornerShape((if(app.ember.tv.ui.isEmberX)8 else 16).dp)).background(Color(0xA6000000)).padding(horizontal = 20.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    val groups = s.stats.groupBy { it.group }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        s.stats.forEach { (k, v) ->
-            Row {
-                Text(k, style=androidx.tv.material3.MaterialTheme.typography.bodyMedium, color = Soft, modifier = Modifier.width(190.dp))
-                Text(v, style=androidx.tv.material3.MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 2)
+        val twoColumns = maxWidth >= 540.dp && groups.size > 2
+        val top = if (s.visible) 58.dp else 0.dp
+        val bottom = if (s.visible) (s.overlayHeightDp.dp + 12.dp).coerceAtMost(maxHeight / 2) else 0.dp
+        val shape = RoundedCornerShape(14.dp)
+        Row(
+            Modifier.padding(top = top).widthIn(max = if (twoColumns) 640.dp else 360.dp).fillMaxWidth()
+                .heightIn(max = (maxHeight - top - bottom).coerceAtLeast(0.dp))
+                .clip(shape).background(Color(0xDB171F35)).border(1.dp, Color(0x92BEC8E2), shape)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            val columns = if (twoColumns) {
+                listOf(listOf(StatsGroup.SOURCE, StatsGroup.VIDEO), listOf(StatsGroup.AUDIO, StatsGroup.NETWORK, StatsGroup.SYSTEM))
+            } else listOf(StatsGroup.entries)
+            columns.forEach { column ->
+                Column(Modifier.weight(1f)) {
+                    column.forEach { group -> groups[group]?.let { StatsSection(group, it) } }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun StatsSection(group: StatsGroup, rows: List<StatsRow>) {
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    Text(
+        resources.getString(group.title).uppercase(),
+        fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp,
+        color = Color.White, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+    )
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x63BEC8E2)))
+    Spacer(Modifier.height(2.dp))
+    rows.forEach { row ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(11.dp), contentAlignment = Alignment.CenterStart) {
+                val dot = when (row.dot) {
+                    StatsDot.GOOD -> Color(0xFF57E8E0)
+                    StatsDot.WARN -> Color(0xFFFFD85B)
+                    StatsDot.BAD -> Color(0xFFFF6B5E)
+                    StatsDot.NONE -> null
+                }
+                if (dot != null) Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+            }
+            Text(resources.getString(row.label), fontSize = 12.sp, lineHeight = 14.sp, color = Soft,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(.40f).padding(end = 6.dp))
+            Text(row.value, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(.60f))
         }
     }
 }

@@ -8,9 +8,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import java.util.Locale
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
-import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleDelayMilliseconds
-import io.github.anilbeesetti.nextlib.media3ext.renderer.subtitleSpeed
 
 // PlayerActivity's quick and options menus: rows, labels and the picture/sound settings they change.
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
@@ -240,6 +237,12 @@ internal fun PlayerActivity.optionRows(which: String): List<OptionRow> {
             add(audioRow)
             add(OptionRow(resources.getString(R.string.ui_load_audio_file), resources.getString(R.string.ui_whole_title_soundtrack_compatibility_playback), action={pickFile("audio")}))
             add(boostRow)
+            val dialogueLevels = (0..AudioEffects.DIALOGUE_MAX_DB).map { level ->
+                if (level == 0) resources.getString(R.string.ui_off) else "+$level dB"
+            }
+            add(OptionRow(resources.getString(R.string.ui_dialogue_boost), dialogueLevels[config.audioEffects.dialogueDb],
+                dialogueLevels, config.audioEffects.dialogueDb, note = resources.getString(R.string.ui_dialogue_boost_help),
+                onPick = { changeAudioEffects(config.audioEffects.copy(dialogue = it)) }))
             val effectNote=if(pass || playbackEngine?.compatibility?.audioEffectsAvailable==false) resources.getString(R.string.ui_passthrough_is_unchanged_use_decoded_output_to_apply_effects) else resources.getString(R.string.ui_decoded_audio_only_boosts_reserve_headroom_to_reduce_clipping)
             add(OptionRow(resources.getString(R.string.ui_equalizer),AudioEffects.presets.localized(resources).firstOrNull {it.first==config.audioEffects.preset}?.second ?: resources.getString(R.string.ui_off_flat),AudioEffects.presets.localized(resources).map {it.second},AudioEffects.presets.localized(resources).indexOfFirst {it.first==config.audioEffects.preset},note=effectNote,
                 onPick={changeAudioEffects(config.audioEffects.copy(preset=AudioEffects.presets.localized(resources)[it].first))}))

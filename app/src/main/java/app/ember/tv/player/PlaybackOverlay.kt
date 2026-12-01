@@ -38,6 +38,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
@@ -93,23 +94,36 @@ internal fun PlaybackOverlay(s:ControlsState,a:ControlsActions) {
             }
             if(!glass)Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.34f)
                 .background(Brush.verticalGradient(listOf(Color.Transparent,Coal.copy(alpha=.84f)))))
-            Box(Modifier.padding(horizontal=inset,vertical=20.dp).clip(CircleShape)
-                .background(palette.surface.copy(alpha=.90f))) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal=inset,vertical=20.dp),
+                verticalAlignment=Alignment.CenterVertically,
+            ) {
                 control("back",Icons.AutoMirrored.Outlined.ArrowBack,stringResource(R.string.player_back),action=a.close)
+                if(!glass) {
+                    Spacer(Modifier.weight(1f))
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        app.ember.player.PlayerBrandMark(22.dp)
+                        Image(painterResource(R.drawable.ic_ember_wordmark),stringResource(R.string.ui_ember_player),
+                            Modifier.height(10.dp),colorFilter=ColorFilter.tint(Ivory))
+                    }
+                }
             }
             val dock=Modifier.align(Alignment.BottomCenter).padding(start=inset,end=inset,bottom=20.dp)
                 .fillMaxWidth().onSizeChanged {dockHeight=with(density){it.height.toDp()};s.overlayHeightDp=dockHeight.value}
             val material=if(glass)Modifier.clip(RoundedCornerShape(TvTokens.Shape.NativePill.dp))
                 .background(Brush.verticalGradient(listOf(palette.surfaceVariant.copy(alpha=.80f),palette.surface.copy(alpha=.94f))))
                 .border(.7.dp,palette.border,RoundedCornerShape(TvTokens.Shape.NativePill.dp)) else Modifier
+            val typography=androidx.tv.material3.MaterialTheme.typography
+            val titleStyle=if(glass)typography.titleMedium else typography.titleMedium.copy(fontSize=18.sp)
+            val detailStyle=if(glass)typography.bodySmall else typography.bodySmall.copy(fontSize=12.sp)
             Column(dock.then(material).padding(horizontal=if(glass)18.dp else 0.dp,vertical=if(glass)12.dp else 0.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                        Text(s.details?.name ?: s.title,color=Ivory,style=androidx.tv.material3.MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(s.details?.name ?: s.title,color=Ivory,style=titleStyle,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                         val episode=listOfNotNull(s.seasonEpisode,s.details?.episodeTitle).filter(String::isNotBlank).joinToString(" · ")
-                        if(episode.isNotEmpty())Text(episode,color=Soft,style=androidx.tv.material3.MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(episode.isNotEmpty())Text(episode,color=Soft,style=detailStyle,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
-                    if(s.buffering)Text(stringResource(R.string.pl_buffering),color=Ivory,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
+                    if(s.buffering)Text(stringResource(R.string.pl_buffering),color=Ivory,style=detailStyle)
                     else if(!narrow)PlaybackEndTime(s)
                 }
                 val positionLabel=stringResource(R.string.player_position)
@@ -124,9 +138,9 @@ internal fun PlaybackOverlay(s:ControlsState,a:ControlsActions) {
                         }
                     })
                 Row(Modifier.fillMaxWidth()) {
-                    Text(time(if(s.seekPreview>=0f)(s.seekPreview*s.duration).toLong() else s.position),color=Soft,style=androidx.tv.material3.MaterialTheme.typography.bodySmall.copy(fontFeatureSettings="tnum"))
+                    Text(time(if(s.seekPreview>=0f)(s.seekPreview*s.duration).toLong() else s.position),color=Soft,style=detailStyle.copy(fontFeatureSettings="tnum"))
                     Spacer(Modifier.weight(1f))
-                    Text(if(s.duration>0)time(s.duration) else "—:—",color=Soft,style=androidx.tv.material3.MaterialTheme.typography.bodySmall.copy(fontFeatureSettings="tnum"))
+                    Text(if(s.duration>0)time(s.duration) else "—:—",color=Soft,style=detailStyle.copy(fontFeatureSettings="tnum"))
                 }
                 @Composable fun transport() {
                     Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -172,7 +186,7 @@ internal fun PlaybackOverlay(s:ControlsState,a:ControlsActions) {
                 BoxWithConstraints(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start=inset,end=inset,bottom=dockHeight+30.dp)) {
                     val x=(maxWidth*s.seekPreview-120.dp).coerceIn(0.dp,(maxWidth-240.dp).coerceAtLeast(0.dp))
                     Box(Modifier.offset(x=x)) {
-                        s.localUri?.let {LocalSeekPreview(it,(s.seekPreview*s.duration).toLong())}
+                        SeekPreviewFrame(s, (s.seekPreview * s.duration).toLong())
                     }
                 }
             }

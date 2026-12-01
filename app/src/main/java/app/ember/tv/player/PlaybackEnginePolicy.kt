@@ -14,4 +14,6 @@ internal data class EngineSource(
     val audioLanguages: List<String> = emptyList(), val subtitleLanguages: List<String> = emptyList(),
     val filename: String? = null,
     val edition:Int?=null,
+    val mimeType: String? = null,
+    val externalHttp: Boolean = false,
 )
