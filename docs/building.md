@@ -143,3 +143,12 @@ pinned native artifact checks still apply.
 
 See [startup profiles](performance.md) for phone and TV profile collection. The
 benchmark module is enabled with `-PincludePerformanceTests=true`.
+
+
+## Signed Actions builds
+
+After the Android player workflow passes validation on main, beta, or alpha,
+its signing job publishes universal, ARM64 and ARM32 APKs with checksums as an
+Actions artifact. The job uses the configured release certificate. Artifacts
+expire after seven days. Publishing a GitHub Release still requires a version
+tag or an explicit request through the release workflow.

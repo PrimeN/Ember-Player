@@ -6,6 +6,7 @@
 
 ### Library and updates
 
+- Build signed APK artifacts in Actions on main, beta and alpha. Publishing a release remains a separate step.
 - Browse internal storage and mounted drives with Ember Player’s folder picker. Use it for library folders, private media and nearby subtitles.
 - Fit at least six and a quarter posters per row on TV. Reduce spacing in TV settings and share Launcher’s colour options.
 - Generate thumbnails for supported library media and show watched, playlist and resume indicators on poster cards.

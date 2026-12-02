@@ -137,7 +137,7 @@ def signing_fingerprint(output):
     return match.group(1).lower() if match else None
 
 
-def prepare(root, require_signed=False):
+def prepare(root, require_signed=False, apk_only=False):
     root = Path(root).resolve()
     version = expected_version(root)
     output = root / 'app/build/outputs/apk/release'
@@ -181,9 +181,9 @@ def prepare(root, require_signed=False):
         if abi is None:
             universal_name, universal_digest = filename, digest
     bundle = root / 'app/build/outputs/bundle/release/app-release.aab'
-    if require_signed and not bundle.is_file():
+    if require_signed and not apk_only and not bundle.is_file():
         raise ValueError('The signed release must include an app bundle.')
-    if bundle.is_file():
+    if not apk_only and bundle.is_file():
         if verify_bundle(bundle, version, expected_code, expected, require_signed) != signed:
             raise ValueError('The app bundle and APK signing status must match.')
         copy_asset(bundle, f'ember-player-{version}{"" if signed else "-unsigned"}.aab')
@@ -207,5 +207,6 @@ def prepare(root, require_signed=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--require-signed', action='store_true')
+    parser.add_argument('--apk-only', action='store_true')
     args = parser.parse_args()
-    prepare(Path(__file__).resolve().parents[1], args.require_signed)
+    prepare(Path(__file__).resolve().parents[1], args.require_signed, args.apk_only)

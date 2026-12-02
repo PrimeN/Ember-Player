@@ -1,0 +1,85 @@
+name: Sign player packages
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+      include_bundle:
+        required: true
+        type: boolean
+      artifact_name:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release-signing
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools ndk;29.0.14206865 cmake;3.22.1
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-disabled: true
+      - name: Restore the approved release signing key
+        env:
+          EMBER_KEYSTORE_BASE64: ${{ secrets.EMBER_KEYSTORE_BASE64 }}
+          EMBER_KEYSTORE_PASSWORD: ${{ secrets.EMBER_KEYSTORE_PASSWORD }}
+          EMBER_KEY_ALIAS: ${{ secrets.EMBER_KEY_ALIAS }}
+          EMBER_KEY_PASSWORD: ${{ secrets.EMBER_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          required = ('EMBER_KEYSTORE_BASE64', 'EMBER_KEYSTORE_PASSWORD', 'EMBER_KEY_ALIAS', 'EMBER_KEY_PASSWORD')
+          if any(not os.environ.get(name, '').strip() for name in required):
+              raise SystemExit('Configure EMBER_KEYSTORE_BASE64, EMBER_KEYSTORE_PASSWORD, EMBER_KEY_ALIAS and EMBER_KEY_PASSWORD signing secrets.')
+          key = Path(os.environ['RUNNER_TEMP']) / 'ember-player-release.p12'
+          key.touch(mode=0o600, exist_ok=False)
+          key.write_bytes(base64.b64decode(''.join(os.environ['EMBER_KEYSTORE_BASE64'].split()), validate=True))
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'EMBER_KEYSTORE_FILE={key}\n')
+          PY
+      - name: Build the signed packages
+        env:
+          INCLUDE_BUNDLE: ${{ inputs.include_bundle }}
+          EMBER_KEYSTORE_PASSWORD: ${{ secrets.EMBER_KEYSTORE_PASSWORD }}
+          EMBER_KEY_ALIAS: ${{ secrets.EMBER_KEY_ALIAS }}
+          EMBER_KEY_PASSWORD: ${{ secrets.EMBER_KEY_PASSWORD }}
+        run: |
+          if [ "$INCLUDE_BUNDLE" = true ]; then
+            ./gradlew --no-daemon --max-workers=2 -PuseMavenCentralMirror=true bundleRelease
+          fi
+          ./gradlew --no-daemon --max-workers=2 -PuseMavenCentralMirror=true assembleRelease -PsplitApks=true -PgithubUpdater=true
+      - name: Remove the temporary signing key
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/ember-player-release.p12"
+      - name: Verify signing identity and prepare packages
+        env:
+          INCLUDE_BUNDLE: ${{ inputs.include_bundle }}
+        run: |
+          flags=(--require-signed)
+          if [ "$INCLUDE_BUNDLE" != true ]; then flags+=(--apk-only); fi
+          python3 scripts/prepare-release.py "${flags[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true

@@ -1,7 +1,7 @@
 name: Android player
 on:
   push:
-    branches: [beta, main]
+    branches: [alpha, beta, main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -53,18 +53,23 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Verify and prepare unsigned validation packages
         run: python3 scripts/prepare-release.py
-      - name: Upload installable debug APK
+      - name: Upload debug APK for pull-request testing
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Ember-Player-debug-${{ github.run_number }}
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 3
           if-no-files-found: error
-      - name: Save unsigned release build
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: Ember-Player-release
-          path: dist/
-          retention-days: 7
-          if-no-files-found: error
+
+  sign:
+    needs: validate
+    if: >-
+      github.repository == 'PrimeN/Ember-Player' && github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/alpha')
+    uses: ./.github/workflows/sign-player.yml
+    with:
+      commit: ${{ github.sha }}
+      include_bundle: false
+      artifact_name: Ember-Player-signed-APKs-${{ github.run_number }}
+    secrets: inherit
