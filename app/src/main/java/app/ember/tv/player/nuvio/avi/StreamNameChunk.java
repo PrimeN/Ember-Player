@@ -18,6 +18,7 @@ package app.ember.tv.player.nuvio.avi;
 import androidx.media3.common.util.ParsableByteArray;
 
 /** Parses and contains the name from the STRN chunk. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class StreamNameChunk implements AviChunk {
 
   public static StreamNameChunk parseFrom(ParsableByteArray body) {

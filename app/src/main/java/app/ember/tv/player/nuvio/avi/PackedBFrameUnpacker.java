@@ -16,6 +16,7 @@ import java.util.Arrays;
  * placeholder is dropped and each sample gets the time of the slot it is shown in. Samples are
  * output in decode order with presentation times. Streams without packing pass through unchanged.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class PackedBFrameUnpacker {
 
   /** Receives the samples in decode order. */

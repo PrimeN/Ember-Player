@@ -3,6 +3,7 @@ package app.ember.tv.player.nuvio.avi;
 import androidx.media3.common.util.ParsableByteArray;
 
 /** The OpenDML extended header ('dmlh'): the frame count of the whole file, not only the first RIFF. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class OpenDmlHeaderChunk implements AviChunk {
 
   public static OpenDmlHeaderChunk parseFrom(ParsableByteArray body) {

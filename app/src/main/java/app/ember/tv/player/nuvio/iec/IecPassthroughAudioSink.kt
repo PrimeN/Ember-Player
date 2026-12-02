@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package app.ember.tv.player.nuvio.iec
 
 import androidx.media3.common.C

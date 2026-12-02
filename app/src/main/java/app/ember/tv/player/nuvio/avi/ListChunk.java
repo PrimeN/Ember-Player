@@ -21,6 +21,7 @@ import androidx.media3.common.util.ParsableByteArray;
 import com.google.common.collect.ImmutableList;
 
 /** Represents an AVI LIST. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class ListChunk implements AviChunk {
 
   // The bytes each parser reads; a shorter chunk is left out instead of read past its end.

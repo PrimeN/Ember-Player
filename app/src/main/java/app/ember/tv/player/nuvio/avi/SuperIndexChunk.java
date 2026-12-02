@@ -5,6 +5,7 @@ import androidx.media3.common.util.ParsableByteArray;
 import java.util.Arrays;
 
 /** An OpenDML super index ('indx' in a stream list): where the stream's standard index chunks are. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class SuperIndexChunk implements AviChunk {
 
   private static final int AVI_INDEX_OF_INDEXES = 0;

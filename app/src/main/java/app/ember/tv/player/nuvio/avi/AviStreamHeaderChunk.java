@@ -21,6 +21,7 @@ import androidx.media3.common.util.ParsableByteArray;
 import androidx.media3.common.util.Util;
 
 /** Parses and holds information from the AVISTREAMHEADER structure. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class AviStreamHeaderChunk implements AviChunk {
   private static final String TAG = "AviStreamHeaderChunk";
 

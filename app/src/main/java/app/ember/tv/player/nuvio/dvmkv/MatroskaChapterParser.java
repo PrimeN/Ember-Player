@@ -23,6 +23,7 @@ import java.util.List;
  * editions skipped (ordered chapters remap the timeline, which only mpv can play, gap G4).
  * ChapterTimeStart is in nanoseconds, independent of TimestampScale.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class MatroskaChapterParser {
 
   static final int ID_CHAPTERS = 0x1043A770;

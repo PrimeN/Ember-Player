@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 /*
  * NuvioTV-Fork - seek-thumbnail workstream (T-series)
  * Copyright (C) 2026 NuvioTV-Fork contributors

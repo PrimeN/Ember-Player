@@ -25,6 +25,7 @@ import androidx.media3.common.util.Util;
 import com.google.common.collect.ImmutableList;
 
 /** Holds the {@link Format} information contained in an STRF chunk. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class StreamFormatChunk implements AviChunk {
   private static final String TAG = "StreamFormatChunk";
   private static final int WAVE_FORMAT_EXTENSIBLE = 0xfffe;

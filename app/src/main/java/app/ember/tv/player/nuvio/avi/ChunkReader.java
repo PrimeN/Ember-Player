@@ -39,6 +39,7 @@ import java.lang.annotation.Target;
 import java.util.Arrays;
 
 /** Reads chunks holding sample data. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class ChunkReader {
 
   /** Parser states. */

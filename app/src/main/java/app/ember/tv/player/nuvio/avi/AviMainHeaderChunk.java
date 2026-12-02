@@ -18,6 +18,7 @@ package app.ember.tv.player.nuvio.avi;
 import androidx.media3.common.util.ParsableByteArray;
 
 /** Wrapper around the AVIMAINHEADER structure */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 /* package */ final class AviMainHeaderChunk implements AviChunk {
 
   private static final int AVIF_HAS_INDEX = 0x10;
