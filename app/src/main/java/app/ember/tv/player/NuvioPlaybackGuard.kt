@@ -141,7 +141,7 @@ private fun PlayerActivity.runRung(rung: Rung, error: PlaybackException, traits:
             if (codecs.dvAsHevc) return false
             codecs.dvAsHevc = true
             Toast.makeText(this, app.ember.tv.R.string.ui_hdr10_base_layer_when_available, Toast.LENGTH_SHORT).show()
-            rebuildAt(p, p.currentPosition)
+            p.reprepareAt(p.currentPosition)
             true
         }
         // The audio ladder: Ember's PCM, FFmpeg and software audio steps.
@@ -153,7 +153,7 @@ private fun PlayerActivity.runRung(rung: Rung, error: PlaybackException, traits:
             error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED && recover(error)
         Rung.RANGE_416_FROM_START -> {
             g.rangeRetried = true
-            rebuildAt(p, 0L)
+            p.reprepareAt(0L)
             true
         }
         Rung.DEAD_SOURCE_HTTP_FAILOVER, Rung.MID_PLAY_CORRUPT_FAILOVER, Rung.MID_PLAY_SERVER_FAILOVER,
@@ -191,9 +191,12 @@ private fun PlayerActivity.retryLater(p: androidx.media3.exoplayer.ExoPlayer) {
 }
 
 @OptIn(UnstableApi::class)
-private fun PlayerActivity.rebuildAt(p: androidx.media3.exoplayer.ExoPlayer, at: Long) {
-    val wanted = p.playWhenReady
-    p.stop(); p.seekTo(at); p.prepare(); p.playWhenReady = wanted
+internal fun androidx.media3.exoplayer.ExoPlayer.reprepareAt(positionMs: Long) {
+    val wanted = playWhenReady
+    stop()
+    if (positionMs == C.TIME_UNSET) seekToDefaultPosition() else seekTo(positionMs)
+    prepare()
+    playWhenReady = wanted
 }
 
 /** One watchdog tick (every second while the built-in engine plays). */
@@ -222,7 +225,7 @@ internal fun PlayerActivity.nuvioWatchdogTick() {
         g.readyAtMs > 0 && now - g.readyAtMs >= NuvioPlaybackGuard.FIRST_FRAME_TIMEOUT_MS &&
         p.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }) {
         when {
-            !g.blackRebuildDone -> { g.blackRebuildDone = true; g.readyAtMs = 0L; rebuildAt(p, p.currentPosition) }
+            !g.blackRebuildDone -> { g.blackRebuildDone = true; g.readyAtMs = 0L; p.reprepareAt(p.currentPosition) }
             mpvHopAllowed(g, null) -> { g.firstFrameHandled = true; g.mpvHopUsed = true; playbackEngine?.switch(app.ember.tv.R.string.ui_core_recovery) }
             else -> { g.firstFrameHandled = true }
         }
@@ -240,7 +243,7 @@ internal fun PlayerActivity.nuvioWatchdogTick() {
             }
             PlayerFreezeRecoveryPolicy.Decision.FAILOVER -> {
                 g.freezeFailoverDone = true
-                rebuildAt(p, pos)
+                p.reprepareAt(pos)
             }
             PlayerFreezeRecoveryPolicy.Decision.NONE -> Unit
         }

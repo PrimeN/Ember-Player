@@ -4,7 +4,9 @@ import app.ember.tv.R
 
 import android.widget.Toast
 import app.ember.player.localized
+import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -13,17 +15,43 @@ internal fun PlayerActivity.applyPictureEnhancement(format:Format?=player?.video
     val effective=renderConfig()
     val picture=effective.picture.copy(enabled=effective.picture.enabled&&!pictureBypassed)
     engine.compatibility?.let {it.enhancement(picture);it.hdrOutput(effective.hdrOutput);return}
+    if (!engine.isStandardActive) return
     val hdr=format?.colorInfo?.colorTransfer in setOf(androidx.media3.common.C.COLOR_TRANSFER_ST2084,androidx.media3.common.C.COLOR_TRANSFER_HLG)
     val expansion=effective.hdrOutput.expand&&!hdr&&format!=null&&HdrDisplayInfo.read(this).pq&&RendererPolicy.normalized(effective.renderer)!="gpu"
-    if(!compareOriginal && config.engine=="auto" && (effective.hdrOutput.sdr&&hdr || expansion) && engine.standard.currentTracks.groups.isNotEmpty() && format?.drmInitData==null && engine.switch())return
+    val protected = format?.drmInitData != null || engine.standard.currentMediaItem?.localConfiguration?.drmConfiguration != null
+    if(!compareOriginal && config.engine=="auto" && (effective.hdrOutput.sdr&&hdr || expansion) && engine.standard.currentTracks.groups.isNotEmpty() && !protected && engine.switch())return
+    // The renderer's format can be briefly unavailable while preparing or flipping tracks.
+    if (format == null && picture.enabled && !config.tunneling && !protected) return
     val size=resources.displayMetrics
     val width=if(viewInitialized && view.width>0)view.width else size.widthPixels
     val height=if(viewInitialized && view.height>0)view.height else size.heightPixels
-    val signature="${picture.normalized()}|${width}x${height}|${format?.width}x${format?.height}|${format?.rotationDegrees}|${StandardPictureEffects.supported(format)}|${config.tunneling}"
+    val standard = engine.standard
+    val eligibleFormat = StandardPictureEffects.supported(format)
+    val supported = !protected && !config.tunneling && eligibleFormat &&
+        C.TRACK_TYPE_VIDEO !in standard.trackSelectionParameters.disabledTrackTypes
+    val signature="${picture.normalized()}|${width}x${height}|${format?.width}x${format?.height}|${format?.rotationDegrees}|$supported"
     if(signature==pictureSignature)return
-    val effects=if(config.tunneling)emptyList() else StandardPictureEffects.effects(picture,width,height,format)
-    engine.standard.setVideoEffects(effects)
-    pictureEffectsActive=effects.isNotEmpty();pictureSignature=signature
+    val effects = if (supported) StandardPictureEffects.effects(picture, width, height, format) else emptyList()
+    if (effects.isNotEmpty()) {
+        val activating = !pictureEffectsActive
+        standard.setVideoEffects(effects)
+        pictureEffectsActive = true
+        pictureSignature = signature
+        // Media3 creates the graph on renderer enable. A direct renderer has to be enabled again.
+        if (activating && standard.playbackState != Player.STATE_IDLE) {
+            engine.flushNavigation()
+            val position = if (standard.isCurrentMediaItemLive && !standard.isCurrentMediaItemSeekable) {
+                C.TIME_UNSET
+            } else engine.player.currentPosition
+            standard.reprepareAt(position)
+        }
+        return
+    } else if (pictureEffectsActive) {
+        // An adaptive stream can revisit the same SDR format before switching back to HDR.
+        if (protected || (format != null && !eligibleFormat)) pictureBypassed = true
+        rebuildStandardForPicture(restoreMedia = true)
+    }
+    pictureSignature = signature
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -35,11 +63,9 @@ internal fun PlayerActivity.changePicture(value:PictureEnhancement) {
 internal fun PlayerActivity.recoverPicture(error:PlaybackException):Boolean {
     if(pictureBypassed || !pictureEffectsActive || !PictureProfiles.effective(config,resumeKey).picture.enabled || playbackEngine?.compatibility!=null ||
         error.errorCode !in setOf(PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED,PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED))return false
-    val p=player?:return false
-    val at=p.currentPosition;val wanted=p.playWhenReady
+    if (player == null) return false
     pictureBypassed=true
-    applyPictureEnhancement()
-    p.seekTo(at);p.prepare();p.playWhenReady=wanted
+    rebuildStandardForPicture(restoreMedia = true)
     Toast.makeText(this,resources.getString(R.string.ui_picture_enhancement_unavailable_for_this_video_continuing_without_effects),Toast.LENGTH_LONG).show()
     return true
 }

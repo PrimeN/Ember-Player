@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +52,7 @@ internal fun DeviceFilesPanel(activity: ComponentActivity,refresh:Int=0,initialF
     var menu by remember { mutableStateOf<DeviceFile?>(null) }
     var rename by remember { mutableStateOf<DeviceFile?>(null) }
     var deleting by remember { mutableStateOf<List<DeviceFile>>(emptyList()) }
+    var pickingFolder by rememberSaveable { mutableStateOf(false) }
     var moving by remember { mutableStateOf<List<DeviceFile>>(emptyList()) }
     var lastPlayed by remember {mutableStateOf<RecentMedia?>(null)}
     val current = parents.lastOrNull()
@@ -114,26 +116,57 @@ internal fun DeviceFilesPanel(activity: ComponentActivity,refresh:Int=0,initialF
         catch (_: Exception) {notice = uiResources.getString(R.string.ui_this_folder_is_unavailable_choose_it_again_to_renew)}
         finally {loading = false}
     }
-    val addFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree != null) operation {
-            val folder = withContext(Dispatchers.IO) {saveDeviceFolder(activity,tree,store){ensureActive()}.also {MediaLibraryScanner.request(activity,true)}}
-            folders = withContext(Dispatchers.IO) {store.read().filterNot {app.ember.player.PrivateMedia.hidden(it.uri)}}
-            root = folder; parents = emptyList(); query = ""
+    fun addFolder(tree: Uri) = operation {
+        val folder = withContext(Dispatchers.IO) {
+            saveDeviceFolder(activity, tree, store) { ensureActive() }.also { MediaLibraryScanner.request(activity, true) }
         }
+        root = folder
+        parents = emptyList()
+        query = ""
     }
-    val destination = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        val files = moving; moving = emptyList()
-        if (tree != null && files.isNotEmpty()) operation {
-            withContext(Dispatchers.IO) {
-                DeviceFiles.retain(activity, tree)
-                files.forEach {file ->
-                    ensureActive()
-                    val moved=DeviceFiles.move(activity,file,tree) {ensureActive()}
-                    transferFilePlaybackState(activity,file,moved,DeviceFiles.root(tree),file.name)
-                }
+    val systemFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        tree?.let(::addFolder)
+    }
+    fun moveFiles(tree: Uri, files: List<DeviceFile>) = operation {
+        withContext(Dispatchers.IO) {
+            DeviceFiles.retain(activity, tree)
+            files.forEach { file ->
+                ensureActive()
+                val moved = DeviceFiles.move(activity, file, tree) { ensureActive() }
+                transferFilePlaybackState(activity, file, moved, DeviceFiles.root(tree), file.name)
             }
-            status = uiResources.getString(R.string.ui_files_moved)
         }
+        status = uiResources.getString(R.string.ui_files_moved)
+    }
+    var systemMove by remember { mutableStateOf(emptyList<DeviceFile>()) }
+    val destination = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val files = systemMove
+        systemMove = emptyList()
+        if (tree != null && files.isNotEmpty()) moveFiles(tree, files)
+    }
+    if (pickingFolder) LocalFolderPicker(activity, { pickingFolder = false }, { tree ->
+        pickingFolder = false
+        addFolder(tree)
+    }, useSystemPicker = {
+        pickingFolder = false
+        runCatching { systemFolder.launch(null) }.onFailure {
+            notice = uiResources.getString(R.string.ui_no_document_picker_is_installed_on_this_device)
+        }
+    })
+    if (moving.isNotEmpty()) {
+        val filesToMove = moving
+        val writable = folders.filter { DeviceFiles.writable(activity, Uri.parse(it.uri)) }
+        OptionMenu(uiResources.getString(R.string.ui_move), writable.map { folder ->
+            MenuOption(folder.name) {
+                moveFiles(Uri.parse(folder.uri), filesToMove)
+            }
+        } + MenuOption(uiResources.getString(R.string.player_browse_system_folders)) {
+            systemMove = filesToMove
+            runCatching { destination.launch(null) }.onFailure {
+                systemMove = emptyList()
+                notice = uiResources.getString(R.string.player_no_writable_folders)
+            }
+        }, { moving = emptyList() })
     }
     fun share(files: List<DeviceFile>) {
         if (files.isEmpty()) return
@@ -156,13 +189,17 @@ internal fun DeviceFilesPanel(activity: ComponentActivity,refresh:Int=0,initialF
             app.ember.player.SavedListRecoveryControls(R.string.ui_reset_folder_history,R.string.ui_reset_folder_history_warning,history::resetUnreadable){revision++}
         }
         if (root == null) {
-            PlayerAction(uiResources.getString(R.string.ui_add_a_media_folder)) {if (!busy) runCatching {addFolder.launch(null)}.onFailure {notice = uiResources.getString(R.string.ui_no_document_picker_is_installed_on_this_device)}}
+            PlayerAction(uiResources.getString(R.string.ui_add_a_media_folder)) {if (!busy) pickingFolder = true}
             folders.forEach {folder -> ButtonRow {
                 PlayerAction(folder.name, maxLines = 1) {root = folder; parents = emptyList(); query = ""}
                 PlayerAction(uiResources.getString(R.string.ui_forget_folder)) {operation {withContext(Dispatchers.IO) {check(store.remove(folder.uri)) {"Could not update saved folders."};MediaLibraryScanner.request(activity,true)}; folders = withContext(Dispatchers.IO) {store.read().filterNot {app.ember.player.PrivateMedia.hidden(it.uri)}}}}
             }}
         } else {
             Text(current?.second ?: root!!.name, style=androidx.tv.material3.MaterialTheme.typography.bodyLarge, maxLines = 1)
+            if (LocalMediaFolders.owns(Uri.parse(root!!.uri))) {
+                Text(uiResources.getString(R.string.player_folder_read_only), color = Mute,
+                    style = androidx.tv.material3.MaterialTheme.typography.bodySmall)
+            }
             TvTextField(query, {query = it.take(120)}, Modifier.fillMaxWidth(), placeholder = uiResources.getString(R.string.ui_search_this_folder))
             ButtonRow {
                 PlayerAction(uiResources.getString(R.string.ui_back)) {if (!busy) back()}
@@ -177,8 +214,8 @@ internal fun DeviceFilesPanel(activity: ComponentActivity,refresh:Int=0,initialF
             if (chosen.isNotEmpty()) ButtonRow {
                 PlayerAction(uiResources.getString(R.string.ui_play_9507b9 ,chosen.size.toString())) {open(chosen)}
                 PlayerAction(uiResources.getString(R.string.ui_share)) {share(chosen)}
-                PlayerAction(uiResources.getString(R.string.ui_move)) {if (!busy) {moving = chosen; runCatching {destination.launch(null)}.onFailure {moving = emptyList(); notice = uiResources.getString(R.string.ui_no_document_picker_is_installed)}}}
-                app.ember.player.PlayerAction(uiResources.getString(R.string.ui_delete_f6fdbe),destructive=true) {deleting = chosen}
+                if (chosen.none { LocalMediaFolders.owns(it.uri) }) PlayerAction(uiResources.getString(R.string.ui_move)) {if (!busy) moving = chosen}
+                if (chosen.none { LocalMediaFolders.owns(it.uri) }) PlayerAction(uiResources.getString(R.string.ui_delete_f6fdbe),destructive=true) {deleting = chosen}
             }
             if (loading || busy) Text(if (busy) uiResources.getString(R.string.ui_working) else uiResources.getString(R.string.ui_loading_folder), color = Mute, style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
             else if (entries.isEmpty()) Text(uiResources.getString(R.string.ui_no_matching_media_in_this_folder), color = Mute, style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
@@ -203,13 +240,13 @@ internal fun DeviceFilesPanel(activity: ComponentActivity,refresh:Int=0,initialF
             Text(uiResources.getString(R.string.ui_folder_search_scope),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
             if (entries.any {!it.directory}) PlayerAction(uiResources.getString(R.string.ui_play_this_page)) {open(entries.filterNot {it.directory})}
         }
-        menu?.takeUnless {app.ember.player.PrivateMedia.hidden(it.uri.toString())}?.let {file -> OptionMenu(file.name, listOf(
+        menu?.takeUnless {app.ember.player.PrivateMedia.hidden(it.uri.toString())}?.let {file -> OptionMenu(file.name, listOfNotNull(
             MenuOption(uiResources.getString(R.string.ui_play)) {open(listOf(file))},
             MenuOption(uiResources.getString(R.string.ui_keep_private)) {protect=file;protectPin=true},
-            MenuOption(uiResources.getString(R.string.ui_rename)) {rename = file},
+            if (LocalMediaFolders.owns(file.uri)) null else MenuOption(uiResources.getString(R.string.ui_rename)) {rename = file},
             MenuOption(uiResources.getString(R.string.ui_share)) {share(listOf(file))},
-            MenuOption(uiResources.getString(R.string.ui_move)) {moving = listOf(file); runCatching {destination.launch(null)}.onFailure {notice = uiResources.getString(R.string.ui_no_document_picker_is_installed)}},
-            MenuOption(uiResources.getString(R.string.ui_delete_f6fdbe)) {deleting = listOf(file)},
+            if (LocalMediaFolders.owns(file.uri)) null else MenuOption(uiResources.getString(R.string.ui_move)) {moving = listOf(file)},
+            if (LocalMediaFolders.owns(file.uri)) null else MenuOption(uiResources.getString(R.string.ui_delete_f6fdbe)) {deleting = listOf(file)},
         ), {menu = null})}
         if(protectPin)app.ember.player.PrivatePinPrompt({protectPin=false;protect=null},{
             val file=protect;protectPin=false;protect=null

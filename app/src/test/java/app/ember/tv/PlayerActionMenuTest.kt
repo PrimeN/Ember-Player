@@ -17,6 +17,21 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],application=Application::class)
 class PlayerActionMenuTest {
     @get:Rule val compose=createComposeRule()
+    @Test @Config(qualifiers="w480dp-h320dp-land-mdpi")
+    fun quickChoicesRespondToTouchAndFocusTheCurrentValue() {
+        val state=ControlsState().apply {menu="quick"}
+        var picked=-1
+        var picks=0
+        val actions=ControlsActions(playPause={},seekBy={},skip={},openMenu={_,_->},
+            options={listOf(OptionRow("Playback stats", "Full", listOf("Off", "Simple", "Full"), 2,
+                onPick={picked=it;picks++}))},next={},touched={})
+        compose.setContent {EmberTheme(0){QuickMenu(state,actions)}}
+        compose.onNodeWithText("Playback stats").performTouchInput {click()}
+        compose.onNodeWithText("Full").assertIsSelected().assertIsFocused()
+        compose.onNodeWithText("Simple").performTouchInput {click()}
+        compose.runOnIdle {assertEquals(1,picked);assertEquals(1,picks);assertNull(state.menuRow)}
+        compose.onNodeWithText("Playback stats").assertIsFocused()
+    }
     @Test @Config(qualifiers="w480dp-h800dp-port-mdpi")
     fun optionsUseSettingsNamesAndLongTabsSupportTouchAndRemoteNavigation() {
         val state=ControlsState().apply {menuTab="playback"}

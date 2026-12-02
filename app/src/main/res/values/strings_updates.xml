@@ -1,0 +1,23 @@
+<resources>
+    <string name="player_updates_title">Updates</string>
+    <string name="player_updates_search">Update upgrade new release version check download install APK GitHub</string>
+    <string name="player_update_version">Installed version %1$s</string>
+    <string name="player_update_debug">In-app installation is available in the signed GitHub release.</string>
+    <string name="player_update_store">Check for app updates through your app store.</string>
+    <string name="player_update_automatic">Check for updates automatically</string>
+    <string name="player_update_check">Check for updates</string>
+    <string name="player_update_checking">Checking for updates…</string>
+    <string name="player_update_current">Ember Player is up to date.</string>
+    <string name="player_update_no_release">No compatible release is available.</string>
+    <string name="player_update_check_failed">Could not check for updates. Try again.</string>
+    <string name="player_update_available">Ember Player %1$s is available.</string>
+    <string name="player_update_available_on_start">Ember Player %1$s is available in Settings → About → Updates.</string>
+    <string name="player_update_notes">Release notes</string>
+    <string name="player_update_install">Download and install</string>
+    <string name="player_update_allow_installs">Allow Ember Player to install apps in Android Settings, then choose Download and install again.</string>
+    <string name="player_update_installer_unavailable">Android could not open the installer. Check the device’s installation settings.</string>
+    <string name="player_update_downloading">Downloading and verifying the update…</string>
+    <string name="player_update_confirm_install">Confirm the update in Android’s installer.</string>
+    <string name="player_update_cancelled">Download cancelled.</string>
+    <string name="player_update_download_failed">Could not download or verify this update. Try checking again.</string>
+</resources>

@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +52,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -77,6 +78,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,7 +112,7 @@ class ControlsState(private val navigationChanged:()->Unit={}) {
     var title by mutableStateOf("")
     var details by mutableStateOf<PlayerDetails?>(null)
     var seasonEpisode by mutableStateOf<String?>(null)
-    /** Which side sheet is open: null, "info", "audio", "episodes". */
+    /** Which player sheet is open: details, sound, or subtitles. */
     private var sheetState by mutableStateOf<String?>(null)
     var sheet:String?
         get()=sheetState
@@ -185,7 +187,13 @@ fun AdvancedControls(s: ControlsState, a: ControlsActions) {
         StatsHud(s)
         // Hidden under a menu, which sits in the same corner.
         if (s.menu == null && s.sheet == null) SkipPill(s, a)
-        if(isEmberX)EmberXControls(s,a) else if(s.design==PlayerInterfaces.STREAMING)StreamingControls(s,a) else PlaybackOverlay(s,a)
+        val trackSheet=s.sheet==SOUND_SHEET || s.sheet==SUBTITLE_SHEET
+        Box(Modifier.fillMaxSize().then(
+            if(trackSheet)Modifier.alpha(0f).clearAndSetSemantics {} else Modifier
+        )) {
+            if(isEmberX)EmberXControls(s,a) else if(s.design==PlayerInterfaces.STREAMING)StreamingControls(s,a) else PlaybackOverlay(s,a)
+        }
+        if(trackSheet)key(s.sheet){PlaybackTrackSheet(s,a)}
         when (s.menu) {
             "quick" -> QuickMenu(s, a)
             "options" -> OptionsPage(s, a)
@@ -356,41 +364,6 @@ internal fun InfoPanel(d: PlayerDetails) {
     }
 }
 
-/** A panel on the right for choosing a sound track or an episode. */
-@Composable
-internal fun SideSheet(title: String, start: Int = 0, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-        Column(
-            Modifier.padding(18.dp).width(300.dp).fillMaxHeight(.72f).clip(RoundedCornerShape(24.dp)).background(Color(0xF21D1E22)).padding(vertical = 10.dp),
-        ) {
-            Text(title, style=androidx.tv.material3.MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(start = 24.dp, bottom = 10.dp))
-            // Opens scrolled near [start], so the row that takes focus is already on screen.
-            LazyColumn(state = androidx.compose.foundation.lazy.rememberLazyListState((start - 3).coerceAtLeast(0)), content = content)
-        }
-    }
-}
-
-@Composable
-internal fun SheetRow(label: String, first: Boolean = false, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val fr = remember { FocusRequester() }
-    if (first) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
-    Box(
-        Modifier.focusRequester(fr).fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape(14.dp))
-            .background(if (focused) PillFocus else Color.Transparent)
-            .onFocusChanged { focused = it.isFocused }
-            .onKeyEvent { e ->
-                val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                if (ok && e.type == KeyEventType.KeyUp) onClick()
-                ok
-            }
-            .focusable()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
-        Text(label, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = if (focused) Color(0xFF1F1F1F) else Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
-
 /** Cinema transport matches the TV reference while keeping all existing player actions/engines. */
 @Composable
 private fun EmberXControls(s:ControlsState,a:ControlsActions) {
@@ -433,7 +406,6 @@ private fun EmberXControls(s:ControlsState,a:ControlsActions) {
             }
             if(s.sheet=="info")s.details?.let {InfoPanel(it)}
 
-            TrackSheet(s,a)
         }
     }
 }
@@ -442,9 +414,7 @@ internal const val SOUND_SHEET = "sound"
 internal const val SUBTITLE_SHEET = "subtitles"
 
 /**
- * Subtitles and Sound open a short list on the right instead of the full Options page: the current
- * choice is ticked and focused, picking applies it and closes the list, and Back closes it. Focus
- * returns to the button that opened it. The last line opens the full settings for that tab.
+ * Keep focus on the track button after the corner sheet closes.
  */
 @Composable
 private fun TrackButtons(s: ControlsState) {
@@ -461,34 +431,3 @@ private fun TrackButtons(s: ControlsState) {
     IconButton(Icons.Outlined.Subtitles, uiResources.getString(R.string.ui_subtitles), modifier = Modifier.focusRequester(subtitles)) { s.sheet = if (s.sheet == SUBTITLE_SHEET) null else SUBTITLE_SHEET }
     IconButton(Icons.AutoMirrored.Outlined.VolumeUp, uiResources.getString(R.string.ui_sound), modifier = Modifier.focusRequester(sound)) { s.sheet = if (s.sheet == SOUND_SHEET) null else SOUND_SHEET }
 }
-
-@Composable
-private fun TrackSheet(s: ControlsState, a: ControlsActions) {
-    val uiResources=androidx.compose.ui.platform.LocalResources.current
-
-    when (s.sheet) {
-        SOUND_SHEET -> {
-            val tracks = s.audioTracks
-            val on = tracks.indexOfFirst { it.second }.coerceAtLeast(0)
-            SideSheet(uiResources.getString(R.string.ui_sound), start = on) {
-                if (tracks.isEmpty()) item("none") { SheetRow(uiResources.getString(R.string.ui_no_other_sound_tracks), first = true) { s.sheet = null } }
-                itemsIndexed(tracks, key = { i, t -> "a$i:${t.first}" }) { i, (label, chosen) ->
-                    SheetRow(tick(label, chosen), first = i == on) { s.sheet = null; if (!chosen) a.pickAudio(i) }
-                }
-                item("more") { SheetRow(uiResources.getString(R.string.ui_sound_settings)) { s.sheet = null; a.openMenu("options", "audio") } }
-            }
-        }
-        SUBTITLE_SHEET -> {
-            val options = s.subtitleOptions
-            val on = options.indexOfFirst { it.second }.coerceAtLeast(0)
-            SideSheet(uiResources.getString(R.string.ui_subtitles), start = on) {
-                itemsIndexed(options, key = { i, t -> "s$i:${t.first}" }) { i, (label, chosen) ->
-                    SheetRow(tick(if (i == 0) uiResources.getString(R.string.ui_off) else label, chosen), first = i == on) { s.sheet = null; if (!chosen) a.pickSubtitle(i) }
-                }
-                item("more") { SheetRow(uiResources.getString(R.string.ui_subtitle_settings_fdfc57), first = options.isEmpty()) { s.sheet = null; a.openMenu("options", "subtitles") } }
-            }
-        }
-    }
-}
-
-private fun tick(label: String, chosen: Boolean) = if (chosen) "✓  $label" else "     $label"

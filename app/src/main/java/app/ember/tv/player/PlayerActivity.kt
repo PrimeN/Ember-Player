@@ -552,7 +552,7 @@ class PlayerActivity : ComponentActivity() {
     internal fun updateBackHandler() {
         val callback=playbackBackCallback ?: return
         callback.isEnabled=touchControls?.locked==true||actionDialog?.isShowing==true||panelVisible||
-            (player!=null&&(advanced&&(controls.menu!=null||controls.visible)||
+            (player!=null&&(advanced&&(controls.menu!=null||controls.sheet!=null||controls.visible)||
                 configInitialized&&config.confirmExit&&!ended||!advanced&&viewInitialized&&view.isControllerFullyVisible))
     }
 
@@ -566,8 +566,12 @@ class PlayerActivity : ComponentActivity() {
                 if(controls.menuRow!=null)controls.menuRow=null else closeMenu()
                 return true
             }
+            if(controls.sheet!=null) {
+                controls.sheet=null
+                return true
+            }
             if(controls.visible) {
-                if(controls.sheet!=null)controls.sheet=null else controls.visible=false
+                controls.visible=false
                 return true
             }
         }

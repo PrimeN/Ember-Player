@@ -70,7 +70,7 @@
     <string name="ui_appearance_and_performance" formatted="false">"Appearance and performance"</string>
     <string name="ui_appearance_only_language_and_provider_settings_stay_as_they" formatted="false">"Appearance only; language and provider settings stay as they are."</string>
     <string name="ui_appearance_only_languages_subtitle_providers_and_speech_services_stay" formatted="false">"Appearance only. Languages, subtitle providers and speech services stay unchanged. Custom font files may need to be reimported after restoring a backup."</string>
-    <string name="ui_appearance_performance_colors_colours_display_mode_ember_charcoal_android" formatted="false">"appearance performance colors colours display mode ember charcoal android TV modern cinema red theme day night glass surfaces"</string>
+    <string name="ui_appearance_performance_colors_colours_display_mode_ember_charcoal_android" formatted="false">"appearance performance colors colours display mode ember charcoal green rose android TV modern cinema red theme day night glass surfaces"</string>
     <string name="ui_apply">"Apply %1$s"</string>
     <string name="ui_apply_cfea41" formatted="false">"Apply"</string>
     <string name="ui_apply_custom_colors" formatted="false">"Apply custom colors"</string>

@@ -9,7 +9,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -41,10 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -191,7 +191,6 @@ internal fun PlaybackOverlay(s:ControlsState,a:ControlsActions) {
                 }
             }
             when(s.sheet) {
-                SOUND_SHEET,SUBTITLE_SHEET->PlaybackChoices(s,a)
                 "info"->s.details?.let {details->
                     Box(Modifier.fillMaxSize().focusProperties {onExit={cancelFocusChange()}}.focusGroup().background(Coal.copy(alpha=.92f))) {
                         InfoPanel(details)
@@ -253,40 +252,42 @@ private fun PlaybackEndTime(s:ControlsState) {
     }
 }
 
-/** Short, bounded lists. Focus and selection have separate visual cues. */
+/** Audio and subtitle choices share the same panel and focus behavior across control layouts. */
 @Composable
-private fun PlaybackChoices(s:ControlsState,a:ControlsActions) {
-    val kind=s.sheet
-    val audio=kind==SOUND_SHEET
-    val title=stringResource(if(audio)R.string.player_audio else R.string.settings_subtitles)
+internal fun PlaybackTrackSheet(s:ControlsState,a:ControlsActions) {
+    val audio=s.sheet==SOUND_SHEET
+    val title=stringResource(if(audio)R.string.ui_sound else R.string.settings_subtitles)
     val choices=if(audio)s.audioTracks else s.subtitleOptions
     val more=stringResource(if(audio)R.string.player_more_audio else R.string.player_more_subtitles)
     val chosen=choices.indexOfFirst {it.second}.coerceAtLeast(0)
-    val palette=androidx.tv.material3.MaterialTheme.colorScheme
-    val measure=rememberTextMeasurer()
-    val density=LocalDensity.current
-    val labelStyle=androidx.tv.material3.MaterialTheme.typography.bodyMedium
-    val width=remember(choices,title,more,density,labelStyle) {
-        with(density){(choices.map {it.first}+listOfNotNull(title,more)).maxOf {measure.measure(AnnotatedString(it),labelStyle,maxLines=1).size.width}.toDp()}+64.dp
-    }
-    BoxWithConstraints(Modifier.fillMaxSize().guardOpeningPress().focusProperties {onExit={cancelFocusChange()}}.focusGroup(),contentAlignment=Alignment.CenterEnd) {
-        val panelWidth=width.coerceIn(minOf(220.dp,maxWidth*.8f),minOf(420.dp,maxWidth*.8f))
-        Column(Modifier.padding(18.dp).width(panelWidth).heightIn(max=maxHeight*.68f).clip(RoundedCornerShape(TvTokens.Shape.Panel.dp))
-            .background(palette.surface.copy(alpha=.94f)).border(.7.dp,palette.border,RoundedCornerShape(TvTokens.Shape.Panel.dp)).padding(10.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(title,color=Ivory,style=androidx.tv.material3.MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f).padding(8.dp))
-                val close=remember {FocusRequester()}
-                if(choices.isEmpty() && more==null)LaunchedEffect(Unit){close.requestFocus()}
-                PlaybackControl(Icons.AutoMirrored.Outlined.ArrowBack,stringResource(R.string.player_back),false,Modifier.focusRequester(close)){s.sheet=null}
+    BoxWithConstraints(
+        Modifier.fillMaxSize().guardOpeningPress().background(Color(0x40000000)),
+        contentAlignment=Alignment.BottomEnd,
+    ) {
+        val gutter=if(maxWidth<500.dp || maxHeight<350.dp)12.dp else 28.dp
+        val shape=RoundedCornerShape(TvTokens.Shape.Panel.dp)
+        Box(Modifier.matchParentSize().focusProperties {canFocus=false}
+            .clickable(interactionSource=null,indication=null){s.sheet=null}.clearAndSetSemantics {})
+        Column(Modifier.padding(end=gutter,bottom=gutter).width(if(audio)300.dp else 290.dp)
+            .heightIn(max=(maxHeight*.8f).coerceAtLeast(0.dp)).clip(shape).background(Color(0xF21D1E22))
+            .testTag("player_track_sheet").focusProperties {onExit={cancelFocusChange()}}.focusGroup().padding(10.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text(title,color=Ivory,fontSize=15.sp,fontWeight=FontWeight.SemiBold,
+                    modifier=Modifier.weight(1f).padding(start=12.dp))
+                PlaybackControl(Icons.AutoMirrored.Outlined.ArrowBack,stringResource(R.string.player_back),false,
+                    size=36.dp){s.sheet=null}
             }
-            LazyColumn(state=rememberLazyListState(initialFirstVisibleItemIndex=(chosen-2).coerceAtLeast(0))) {
+            LazyColumn(state=rememberLazyListState(initialFirstVisibleItemIndex=(chosen-1).coerceAtLeast(0))) {
                 itemsIndexed(choices,key={i,_->i}) {index,(label,selected)->
                     PlaybackChoice(label,selected,index==chosen) {
                         s.sheet=null
                         if(!selected){if(audio)a.pickAudio(index) else a.pickSubtitle(index)}
                     }
                 }
-                if(more!=null)item("more") {PlaybackChoice(more,false,choices.isEmpty()) {s.sheet=null;a.openMenu("options",if(audio)"audio" else "subtitles")}}
+                item("more") { PlaybackChoice(more,false,choices.isEmpty()) {
+                    s.sheet=null
+                    a.openMenu("options",if(audio)"audio" else "subtitles")
+                } }
             }
         }
     }
@@ -297,11 +298,21 @@ private fun PlaybackChoice(label:String,selected:Boolean,first:Boolean,onClick:(
     val focus=remember {FocusRequester()}
     var focused by remember {mutableStateOf(false)}
     val focusInk=OnPillColor
-    if(first)LaunchedEffect(Unit) {focus.requestFocus()}
-    Focusable(onClick,Modifier.focusRequester(focus).fillMaxWidth().onFocusChanged {focused=it.isFocused}.semantics {this.selected=selected},radius=TvTokens.Shape.Card,
-        container=Color.Transparent,focusedContainer=PillColor,focusedContent=focusInk,outline=false,focusedScale=TvTokens.Focus.None) {
+    val useTvSurface=!app.ember.player.LocalPlayerDesign.current || app.ember.player.LocalPlayerTelevision.current
+    val choose by rememberUpdatedState(onClick)
+    // TV Material's surface handles the remote. Give it a pointer action as well.
+    val touch=if(useTvSurface)Modifier.pointerInput(Unit) {detectTapGestures {choose()}} else Modifier
+    if(first)LaunchedEffect(Unit) {withFrameNanos {};focus.requestFocus()}
+    Focusable(
+        onClick,Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged {focused=it.isFocused}
+            .semantics {this.selected=selected}.then(touch),
+        radius=TvTokens.Shape.Card,container=Color.Transparent,focusedContainer=PillColor,
+        focusedContent=focusInk,outline=false,focusedScale=TvTokens.Focus.None,
+    ) {
         Row(Modifier.padding(horizontal=10.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(label,color=if(focused)focusInk else Ivory,style=androidx.tv.material3.MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+            Text(label,color=if(focused)focusInk else Ivory,
+                fontSize=if(app.ember.player.LocalPlayerTelevision.current)13.sp else 15.sp,
+                maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
             if(selected)Box(Modifier.size(6.dp).clip(CircleShape).background(if(focused)focusInk else LocalPlayerAccent.current))
         }
     }

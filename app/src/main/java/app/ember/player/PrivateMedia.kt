@@ -70,10 +70,13 @@ internal class PrivateSession {
     fun token():Long=synchronized(guard){epoch}
     fun unlock(token:Long):Boolean=synchronized(guard){if(token!=epoch)false else {unlocked.value=true;true}}
     fun lock()=synchronized(guard){epoch++;unlocked.value=false}
+    fun isCurrent(token:Long,requireUnlocked:Boolean)=synchronized(guard){token==epoch && (!requireUnlocked || unlocked.value)}
     fun change(token:Long,requireUnlocked:Boolean,action:()->Unit):Boolean=synchronized(guard) {
         if(token!=epoch || requireUnlocked&&!unlocked.value)false else {action();true}
     }
 }
+
+internal class PrivateSessionClosed : IllegalStateException("Private media locked while the request was running.")
 
 /** Document IDs stay stable across tree and single-document URI forms. */
 internal object PrivateMediaPolicy {
@@ -82,7 +85,13 @@ internal object PrivateMediaPolicy {
         if(uri.scheme=="content"&&uri.authority=="media"&&uri.pathSegments.lastOrNull()?.toLongOrNull()!=null)return@runCatching "media" to (uri.pathSegments.first().lowercase(java.util.Locale.ROOT)+":"+uri.pathSegments.last())
         val id=if(uri.scheme=="content")runCatching {DocumentsContract.getDocumentId(uri)}.getOrNull()
             ?: runCatching {DocumentsContract.getTreeDocumentId(uri)}.getOrNull() else null
-        id?.let {val normalized=if(uri.authority=="com.android.externalstorage.documents"&&':' in it)it.substringBefore(':').lowercase(java.util.Locale.ROOT)+":"+it.substringAfter(':') else it;uri.authority.orEmpty() to normalized}
+        id?.let {
+            val authority = if (LocalMediaFolders.owns(uri)) "com.android.externalstorage.documents" else uri.authority.orEmpty()
+            val normalized = if (authority == "com.android.externalstorage.documents" && ':' in id)
+                id.substringBefore(':').lowercase(java.util.Locale.ROOT) + ":" + id.substringAfter(':')
+            else id
+            authority to normalized
+        }
     }.getOrNull()
     internal fun treeIdentity(value:String):Pair<String,String>?=runCatching {
         val uri=Uri.parse(value)
@@ -150,9 +159,9 @@ internal object PrivateMedia {
     @Synchronized fun reload(context:Context) {
         app=context.applicationContext
         val marker=app.getSharedPreferences("playerSecurity",Context.MODE_PRIVATE).getBoolean("enabled",false)
-        val raw=TokenStore(app).get(KEY)
-        val value=raw?.takeIf {it.length<=1024*1024}?.let {runCatching {json.decodeFromString<PrivacyData>(it).also(::validate)}.getOrNull()}
-        unavailable=(raw!=null&&value==null)||(marker&&value==null)
+        val result=runCatching {TokenStore(app).getForUpdate(KEY)?.let(PrivacyRecords::decode)}
+        val value=result.getOrNull()
+        unavailable=result.isFailure || (marker&&value==null)
         index=PrivateMediaIndex(value?.items.orEmpty())
         state.value=value ?: PrivacyData();lock()
         if(value!=null) {
@@ -162,12 +171,25 @@ internal object PrivateMedia {
         if(value!=null)app.getSharedPreferences("playerSecurity",Context.MODE_PRIVATE).edit().putBoolean("enabled",value.pin.isNotEmpty()).commit()
     }
     private fun validate(value:PrivacyData)=PrivacyRecords.validate(value)
-    @Synchronized private fun save(value:PrivacyData) {
+    private fun persist(value:PrivacyData) {
         validate(value)
         check(TokenStore(app).putEncrypted(KEY,json.encodeToString(value))){"Private storage is unavailable. No privacy change was saved."}
         check(app.getSharedPreferences("playerSecurity",Context.MODE_PRIVATE).edit().putBoolean("enabled",value.pin.isNotEmpty()).commit())
+    }
+    private fun publish(value:PrivacyData) {
         index=PrivateMediaIndex(value.items)
         state.value=value
+    }
+    private fun save(value:PrivacyData) {persist(value);publish(value)}
+    private fun restoreInterruptedWrite(before:PrivacyData):Nothing {
+        try {
+            persist(before)
+        } catch (failure:Exception) {
+            unavailable = true
+            lock()
+            throw failure
+        }
+        throw PrivateSessionClosed()
     }
     internal val libraryVisibility get()=unavailable to state.value.items
     fun hidden(uri:String)=unavailable || index.hidden(uri)
@@ -177,15 +199,22 @@ internal object PrivateMedia {
         check(!changing || unlocked.value);check(!unavailable)
         val ticket=session.token()
         if(changing && (currentPin==null || !authenticate(currentPin)))return false
+        check(TokenStore(app).encryptionAvailable) {"Private storage is unavailable. No privacy change was saved."}
         val record=PrivatePin.create(pin)
-        check(session.change(ticket,changing) {
-            save(state.value.copy(pin=record,failures=0,retryAfter=0,retryElapsed=0))
-            check(session.unlock(ticket))
-        }) {"Private session closed. Unlock again."}
+        if(!session.isCurrent(ticket,changing))throw PrivateSessionClosed()
+        val before=state.value
+        val next=before.copy(pin=record,failures=0,retryAfter=0,retryElapsed=0)
+        // Keystore calls and file commits must not hold the lock used by the activity lifecycle.
+        persist(next)
+        if(!session.change(ticket,changing) {
+            session.unlock(ticket)
+            publish(next)
+        }) restoreInterruptedWrite(before)
         return true
     }
     private fun bootCount()=runCatching {android.provider.Settings.Global.getInt(app.contentResolver,android.provider.Settings.Global.BOOT_COUNT,-1)}.getOrDefault(-1)
     @Synchronized fun authenticate(pin:String,now:Long=SystemClock.elapsedRealtime()):Boolean {
+        if(unavailable)reload(app)
         check(!unavailable){"Private storage cannot be unlocked on this device right now."}
         val ticket=session.token()
         val current=PrivatePinRetry.normalized(state.value,now,bootCount())
@@ -195,7 +224,7 @@ internal object PrivateMedia {
         val failures=if(okay)0 else (current.failures+1).coerceAtMost(10)
         val upgraded=if(okay&&PrivatePin.needsUpgrade(current.pin))PrivatePin.create(pin) else current.pin
         save(current.copy(pin=upgraded,failures=failures,retryAfter=0,retryElapsed=if(failures>=5)now+PrivatePinRetry.DELAY else 0))
-        if(okay)check(session.unlock(ticket)){"Private session closed. Unlock again."}
+        if(okay&&!session.unlock(ticket))throw PrivateSessionClosed()
         return okay
     }
     fun add(item:PrivateItem)=addAll(listOf(item))
@@ -205,7 +234,7 @@ internal object PrivateMedia {
         val saved=values.map {item->
             require(ExternalMedia.allowed(item.uri)&&item.name.isNotBlank()&&item.name.length<=180&&item.uri.length<=16384)
             require(!item.folder || item.uri.startsWith("content://"))
-            val mediaAlias=runCatching {val uri=Uri.parse(item.uri);val document=if(item.folder)DeviceFiles.root(uri) else uri;android.provider.MediaStore.getMediaUri(app,document)?.toString()}.getOrNull()
+            val mediaAlias=runCatching {val uri=Uri.parse(item.uri);val document=if(item.folder)DeviceFiles.root(uri) else uri;android.provider.MediaStore.getMediaUri(app,LocalMediaFolders.storageAlias(document))?.toString()}.getOrNull()
             item.copy(aliases=(item.aliases+listOfNotNull(mediaAlias)).distinct().filter {it.startsWith("content://")}.take(8))
         }.distinctBy {it.uri}
         val replacing=saved.mapTo(hashSetOf()) {it.uri}
@@ -223,9 +252,11 @@ internal object PrivateMedia {
         check(enabled&&unlocked.value&&!unavailable)
         val ticket=session.token()
         if(!authenticate(currentPin))return false
-        check(session.change(ticket,true) {
-            save(state.value.copy(pin="",items=emptyList(),failures=0,retryAfter=0,retryElapsed=0));lock()
-        }) {"Private session closed. Unlock again."}
+        if(!session.isCurrent(ticket,true))throw PrivateSessionClosed()
+        val before=state.value
+        val next=before.copy(pin="",items=emptyList(),failures=0,retryAfter=0,retryElapsed=0)
+        persist(next)
+        if(!session.change(ticket,true) { publish(next);lock() }) restoreInterruptedWrite(before)
         return true
     }
     @Synchronized fun recordHistory(value:Boolean){check(!unavailable);save(state.value.copy(history=value));if(!value)clearHistory()}

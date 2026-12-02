@@ -114,10 +114,33 @@ internal fun PlayerActivity.optionRows(which: String): List<OptionRow> {
         note = if (pass) getString(R.string.pl_with_passthrough_the_sound_may_not) else null,
         onPick = { i -> speed = speedChoices[i]; p.setPlaybackSpeed(speed) },
     )
+    val engineRow by lazy {
+        val engines = listOf("auto", "standard", "compatibility")
+        val labels = listOf(R.string.ui_automatic, R.string.ui_standard, R.string.ui_compatibility).map(::getString)
+        OptionRow(getString(R.string.ui_playback_engine),
+            labels[if (playbackEngine?.compatibility != null) 2 else 1], labels, engines.indexOf(config.engine),
+            icon = MenuIcons.video, note = playbackEngine?.let { getString(it.selectionReason) }, onPick = { index ->
+                config = config.copy(engine = engines[index])
+                prefs.playbackConfig = config
+                playbackEngine?.mode(engines[index])
+            })
+    }
+    val hudRow by lazy {
+        val selected = huds.indexOfFirst { it.first == config.hud }.coerceAtLeast(0)
+        OptionRow(getString(R.string.pl_playback_stats_hud), huds[selected].second, huds.map { it.second }, selected,
+            onPick = { index ->
+                config = config.copy(hud = huds[index].first)
+                prefs.playbackConfig = config
+                handler.removeCallbacks(statsTicker)
+                handler.post(statsTicker)
+            })
+    }
     return when (which) {
         "quick" -> buildList {
             PlayerShortcuts.normalized(config.quickShortcuts).mapNotNull { id ->
                 when(id) {
+                    "engine" -> engineRow
+                    "hud" -> hudRow
                     "audio" -> audioRow
                     "subtitles" -> subRow
                     "speed" -> speedRow
@@ -132,11 +155,12 @@ internal fun PlayerActivity.optionRows(which: String): List<OptionRow> {
             }.forEach(::add)
             add(OptionRow(resources.getString(R.string.ui_all_player_options),icon=MenuIcons.more,action={openMenu("options","playback")}))
             add(OptionRow(resources.getString(R.string.ui_customize_shortcuts),icon=MenuIcons.more,action={editPlayerShortcuts()}))
-            add(OptionRow(resources.getString(R.string.ui_lock_playback),action={closeMenu();touchControls?.setLocked(true)}))
+            touchControls?.takeUnless { PlayerTouchControls.isTelevision(this@optionRows) }?.let { touch ->
+                add(OptionRow(getString(R.string.ui_lock_playback),action={closeMenu();touch.setLocked(true)}))
+            }
         }
         "video" -> buildList {
-            val engines=listOf("auto","standard","compatibility")
-            add(OptionRow(resources.getString(R.string.ui_playback_engine),if(playbackEngine?.compatibility!=null)resources.getString(R.string.ui_compatibility) else resources.getString(R.string.ui_standard),listOf(resources.getString(R.string.ui_automatic),resources.getString(R.string.ui_standard),resources.getString(R.string.ui_compatibility)),engines.indexOf(config.engine),note=playbackEngine?.let {resources.getString(it.selectionReason)},onPick={i -> config=config.copy(engine=engines[i]);prefs.playbackConfig=config;playbackEngine?.mode(engines[i])}))
+            add(engineRow)
             addAll(pictureOptionRows())
             playbackEngine?.compatibility?.let { native ->
                 val choices=native.editions()
@@ -171,15 +195,7 @@ internal fun PlayerActivity.optionRows(which: String): List<OptionRow> {
                     onPick = { i -> if ((i == 1) != (playbackEngine?.compatibility?.softwareVideo ?: codecs.ffmpegVideo)) switchVideoDecoder(i == 1) },
                 ),
             )
-            val h = huds.indexOfFirst { it.first == config.hud }.coerceAtLeast(0)
-            add(
-                OptionRow(getString(R.string.pl_playback_stats_hud), huds[h].second, huds.map { it.second }, h, onPick = { i ->
-                    config = config.copy(hud = huds[i].first)
-                    prefs.playbackConfig = config
-                    handler.removeCallbacks(statsTicker)
-                    handler.post(statsTicker)
-                }),
-            )
+            add(hudRow)
         }
         "playback" -> buildList {
             val timer=app.ember.tv.data.SleepTimer.state.value

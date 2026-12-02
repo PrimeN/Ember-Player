@@ -1,0 +1,12 @@
+<resources>
+    <string name="player_choose_media_folder">Choose a folder</string>
+    <string name="player_folder_permission_summary">Allow access to your device’s media to browse folders in Ember Player.</string>
+    <string name="player_folder_allow_access">Allow media access</string>
+    <string name="player_folder_unavailable">This folder is unavailable.</string>
+    <string name="player_no_storage_volumes">No shared storage is available.</string>
+    <string name="player_no_subfolders">No subfolders</string>
+    <string name="player_use_this_folder">Use this folder</string>
+    <string name="player_browse_system_folders">Browse other providers</string>
+    <string name="player_no_writable_folders">Moving files requires a folder with write access.</string>
+    <string name="player_folder_read_only">Files in this folder can be browsed and played.</string>
+</resources>

@@ -129,7 +129,7 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
         Modifier.background(Brush.linearGradient(listOf(scheme.surface, scheme.background)))
     } else Modifier.background(scheme.background)
     val horizontal = when {
-        television -> 28.dp
+        television -> 20.dp
         tablet -> 20.dp
         else -> 16.dp
     }

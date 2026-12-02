@@ -1,5 +1,7 @@
 package app.ember.tv.player
 
+import app.ember.tv.R
+import app.ember.tv.ui.OnPillColor
 import app.ember.tv.ui.TvTokens
 
 import app.ember.tv.ui.guardOpeningPress
@@ -14,7 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -67,9 +70,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,7 +104,9 @@ private val MenuPanel:Color
     @Composable get()=if(app.ember.tv.ui.isEmberX)app.ember.tv.ui.EmberXColors.Surface.copy(alpha=.96f) else app.ember.tv.ui.PanelHi.copy(alpha=.72f)
 private val Divider = Color(0x33FFFFFF)
 
-private fun isOk(k: Key) = k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter
+private fun Modifier.menuAction(toggle: Boolean? = null, onClick: () -> Unit): Modifier =
+    if (toggle == null) clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+    else toggleable(toggle, interactionSource = null, indication = null, role = Role.Switch) { onClick() }
 
 /** The rows of a menu, read again whenever [ControlsState.optionsTick] changes. */
 @Composable
@@ -115,8 +122,7 @@ private fun wantsFocus(s: ControlsState, i: Int, r: OptionRow) = (s.menuFocus ==
 private fun TakeFocus(s: ControlsState, fr: FocusRequester, focus: Boolean) {
     LaunchedEffect(focus) {
         if (focus) {
-            runCatching { fr.requestFocus() }
-            s.menuFocus = null
+            if (runCatching { fr.requestFocus() }.getOrDefault(false)) s.menuFocus = null
         }
     }
 }
@@ -138,19 +144,21 @@ private fun open(s: ControlsState, row: OptionRow) {
 @Composable
 fun QuickMenu(s: ControlsState, a: ControlsActions) {
     val list = rows(s, a, "quick")
+    val listState = rememberLazyListState()
     val openRow = list.firstOrNull { it.title == s.menuRow }
     val shown = remember { MutableTransitionState(false).apply { targetState = true } }
-    Box(Modifier.fillMaxSize().guardOpeningPress().background(Color(0x40000000)), contentAlignment = Alignment.BottomEnd) {
+    BoxWithConstraints(Modifier.fillMaxSize().guardOpeningPress().background(Color(0x40000000)), contentAlignment = Alignment.BottomEnd) {
+        val panelHeight = (maxHeight - 56.dp).coerceIn(0.dp, 340.dp)
         AnimatedVisibility(shown, enter = slideInVertically { it / 3 } + fadeIn()) {
         Column(
-            Modifier.padding(end = 28.dp, bottom = 28.dp).width(PlayerMenuLayout.QUICK_WIDTH.dp).heightIn(max = 340.dp)
+            Modifier.padding(end = 28.dp, bottom = 28.dp).width(PlayerMenuLayout.QUICK_WIDTH.dp).heightIn(max = panelHeight)
                 .clip(RoundedCornerShape((if(app.ember.tv.ui.isEmberX)8 else 20).dp)).background(MenuPanel)
                 .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape((if(app.ember.tv.ui.isEmberX)8 else 20).dp))
                 .padding(vertical = 6.dp),
         ) {
             if (openRow == null) {
-                LazyColumn {
-                    itemsIndexed(list) { i, r ->
+                LazyColumn(state = listState) {
+                    itemsIndexed(list, key = { _, row -> row.title }) { i, r ->
                         MenuLine(s, r.icon, r.title, r.value, chevron = r.action == null, focus = wantsFocus(s, i, r), toggle = r.toggle) { open(s, r) }
                     }
                 }
@@ -168,13 +176,12 @@ private fun MenuLine(s: ControlsState, icon: ImageVector?, title: String, value:
     var focused by remember { mutableStateOf(false) }
     val fr = remember { FocusRequester() }
     TakeFocus(s, fr, focus)
-    val fg = if (focused) Color(0xFF1F1F1F) else Color.White
+    val fg = if (focused) OnPillColor else Color.White
     Row(
         Modifier.focusRequester(fr).fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape((if(app.ember.tv.ui.isEmberX)8 else 18).dp))
             .background(if (focused) PillFocus else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
-            .onKeyEvent { e -> if (isOk(e.key) && e.type == KeyEventType.KeyUp) onClick(); isOk(e.key) }
-            .focusable()
+            .menuAction(toggle, onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -182,7 +189,7 @@ private fun MenuLine(s: ControlsState, icon: ImageVector?, title: String, value:
         if (icon != null) Image(icon, null, colorFilter = ColorFilter.tint(fg), modifier = Modifier.size(18.dp))
         Text(title, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = fg, maxLines = 1, modifier = Modifier.weight(1f))
         if (toggle != null) MenuSwitch(toggle, focused)
-        else if (value.isNotBlank()) Text(value, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = if (focused) Color(0xFF555555) else Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.End)
+        else if (value.isNotBlank()) Text(value, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = if (focused) OnPillColor.copy(alpha = .75f) else Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.End)
         if (chevron) Image(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, colorFilter = ColorFilter.tint(fg), modifier = Modifier.size(18.dp))
     }
 }
@@ -190,18 +197,21 @@ private fun MenuLine(s: ControlsState, icon: ImageVector?, title: String, value:
 /** The choices of one option: the current one ticked, focus on the first choice. */
 @Composable
 private fun Choices(row: OptionRow, compact: Boolean, done: () -> Unit) {
-    val start = 0
-    val state = rememberLazyListState()
+    val start = row.selected.coerceIn(0, row.choices.lastIndex.coerceAtLeast(0))
+    val state = rememberLazyListState((start - 1).coerceAtLeast(0))
     Column {
         Row(
-            Modifier.padding(horizontal = if (compact) 28.dp else 16.dp, vertical = 8.dp),
+            Modifier.padding(horizontal = if (compact) 18.dp else 6.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClickLabel = androidx.compose.ui.res.stringResource(R.string.ui_back), onClick = done)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Image(Icons.AutoMirrored.Outlined.ArrowBack, null, colorFilter = ColorFilter.tint(Soft), modifier = Modifier.size(20.dp))
             Text(row.title, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = Soft, fontWeight = FontWeight.SemiBold)
         }
-        row.note?.let { Text(it, style=androidx.tv.material3.MaterialTheme.typography.bodyMedium, color = Soft, modifier = Modifier.padding(horizontal = if (compact) 28.dp else 16.dp, vertical = 4.dp)) }
+        row.note?.let { Text(it, style=androidx.tv.material3.MaterialTheme.typography.bodyMedium, color = Soft, modifier = Modifier.padding(horizontal = if (compact) 28.dp else 16.dp, vertical = 4.dp),
+            maxLines = 3, overflow = TextOverflow.Ellipsis) }
         LazyColumn(state = state) {
             itemsIndexed(row.choices) { i, label ->
                 ChoiceLine(label, chosen = i == row.selected, first = i == start, compact = compact) {
@@ -218,19 +228,19 @@ private fun ChoiceLine(label: String, chosen: Boolean, first: Boolean, compact: 
     var focused by remember { mutableStateOf(false) }
     val fr = remember { FocusRequester() }
     if (first) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
-    val fg = if (focused) Color(0xFF1F1F1F) else Color.White
+    val fg = if (focused) OnPillColor else Color.White
     Row(
         Modifier.focusRequester(fr).fillMaxWidth().padding(horizontal = if (compact) 10.dp else 0.dp).clip(RoundedCornerShape((if(app.ember.tv.ui.isEmberX)8 else 16).dp))
             // As in Ember's menus: focus is a white pill, the chosen one is tinted with the accent.
             .background(if (focused) PillFocus else if (chosen) LocalPlayerAccent.current.copy(alpha = 0.3f) else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
-            .onKeyEvent { e -> if (isOk(e.key) && e.type == KeyEventType.KeyUp) onClick(); isOk(e.key) }
-            .focusable()
+            .semantics { selected = chosen }
+            .menuAction(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = fg, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (chosen) Image(Icons.Outlined.Check, null, colorFilter = ColorFilter.tint(if (focused) Color(0xFF1F1F1F) else LocalPlayerAccent.current), modifier = Modifier.size(18.dp))
+        if (chosen) Image(Icons.Outlined.Check, null, colorFilter = ColorFilter.tint(if (focused) OnPillColor else LocalPlayerAccent.current), modifier = Modifier.size(18.dp))
     }
 }
 
@@ -246,6 +256,7 @@ private val Tabs = PlayerMenuLayout.categories.map {(id,label)->Triple(id,label,
 @Composable
 fun OptionsPage(s: ControlsState, a: ControlsActions) {
     val list = rows(s, a, s.menuTab)
+    val listState = remember(s.menuTab) { LazyListState() }
     val openRow = list.firstOrNull { it.title == s.menuRow }
     // Slides in from the right; the video stays in view on the left.
     val shown = remember { MutableTransitionState(false).apply { targetState = true } }
@@ -267,7 +278,7 @@ fun OptionsPage(s: ControlsState, a: ControlsActions) {
                     Spacer(Modifier.height(6.dp))
                     Choices(openRow, compact = false) { s.menuRow = null; s.optionsTick++ }
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+                    LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 6.dp)) {
                         itemsIndexed(list, key = { _, r -> s.menuTab + r.title }) { i, r ->
                             OptionLine(s, r, focus = wantsFocus(s, i, r)) { open(s, r) }
                         }
@@ -284,20 +295,19 @@ private fun OptionLine(s: ControlsState, r: OptionRow, focus: Boolean, onClick: 
     var focused by remember { mutableStateOf(false) }
     val fr = remember { FocusRequester() }
     TakeFocus(s, fr, focus)
-    val fg = if (focused) Color(0xFF1F1F1F) else Color.White
+    val fg = if (focused) OnPillColor else Color.White
     Column {
         Row(
             Modifier.focusRequester(fr).fillMaxWidth().clip(RoundedCornerShape((if(app.ember.tv.ui.isEmberX)8 else 14).dp))
                 .background(if (focused) PillFocus else Color.Transparent)
                 .onFocusChanged { focused = it.isFocused }
-                .onKeyEvent { e -> if (isOk(e.key) && e.type == KeyEventType.KeyUp) onClick(); isOk(e.key) }
-                .focusable()
+                .menuAction(r.toggle, onClick)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(r.title, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = fg, modifier = Modifier.weight(1f), maxLines = 1)
             if (r.toggle != null) MenuSwitch(r.toggle, focused)
-            else if (r.value.isNotBlank()) Text(r.value, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = if (focused) Color(0xFF555555) else Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp).weight(1f, fill = false))
+            else if (r.value.isNotBlank()) Text(r.value, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = if (focused) OnPillColor.copy(alpha = .75f) else Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp).weight(1f, fill = false))
             if (r.action == null) Image(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, colorFilter = ColorFilter.tint(if (focused) fg else Soft), modifier = Modifier.size(18.dp))
         }
         if (r.toggle != null) r.note?.let { Text(it, style=androidx.tv.material3.MaterialTheme.typography.bodySmall, color = Soft, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) }
@@ -308,10 +318,10 @@ private fun OptionLine(s: ControlsState, r: OptionRow, focus: Boolean, onClick: 
 /** The switch of an on/off row (#105), drawn like Settings' switches. */
 @Composable
 private fun MenuSwitch(on: Boolean, focused: Boolean) {
-    val track = when { on && focused -> Color(0xFF1F1F1F); on -> LocalPlayerAccent.current; focused -> Color(0x591F1F1F); else -> Color(0x4DFFFFFF) }
+    val track = when { on && focused -> OnPillColor; on -> LocalPlayerAccent.current; focused -> OnPillColor.copy(alpha=.35f); else -> Color(0x4DFFFFFF) }
     Box(Modifier.padding(start = 10.dp).width(34.dp).height(18.dp).clip(RoundedCornerShape(50)).background(track),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
-        Box(Modifier.padding(2.dp).size(14.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
+        Box(Modifier.padding(2.dp).size(14.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if(focused)PillFocus else Color.White))
     }
 }
 
@@ -347,7 +357,7 @@ private fun TabBar(s: ControlsState, modifier: Modifier) {
             var focused by remember { mutableStateOf(false) }
             val on = s.menuTab == id
             val tint = when {
-                focused -> Color(0xFF1F1F1F)
+                focused -> OnPillColor
                 on -> Color.White
                 else -> Color.White
             }
@@ -358,8 +368,8 @@ private fun TabBar(s: ControlsState, modifier: Modifier) {
                         focused = it.isFocused
                         if (it.isFocused && moving) { moving = false; show(id) }
                     }
-                    .onKeyEvent { e -> if (isOk(e.key) && e.type == KeyEventType.KeyUp) show(id); isOk(e.key) }
-                    .clickable {show(id)}
+                    .semantics { selected = on }
+                    .clickable(role = Role.Tab) {show(id)}
                     .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -437,6 +447,7 @@ private fun StatsSection(group: StatsGroup, rows: List<StatsRow>) {
 /** Icons for the small menu's rows. */
 object MenuIcons {
     val boost = Icons.AutoMirrored.Outlined.VolumeUp
+    val video = Icons.Outlined.Videocam
     val speed = Icons.Outlined.Speed
     val audio = Icons.Outlined.MusicNote
     val subtitles = Icons.Outlined.Subtitles

@@ -25,7 +25,7 @@ data class HdrOutput(
             "target-peak" to if(expansion)p.hdrPeak.toString() else if(active)p.peak.toString() else "auto",
             "tone-mapping" to if(expansion)"spline" else if(active)p.tone else "auto",
             "gamut-mapping-mode" to if(expansion)"auto" else if(active)p.gamut else "auto",
-            "hdr-compute-peak" to if(active){if(p.analyzePeak)"yes" else "no"} else "auto",
+            "hdr-compute-peak" to if(active&&p.analyzePeak)"yes" else "no",
             "inverse-tone-mapping" to if(expansion)"yes" else "no",
             "target-colorspace-hint" to if(expansion)"no" else "auto",
             "target-colorspace-hint-strict" to if(expansion)"no" else "yes")

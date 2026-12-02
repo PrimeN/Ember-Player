@@ -27,6 +27,7 @@ internal fun PrivatePinPrompt(close:()->Unit,success:()->Unit,createNew:Boolean=
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
     val scope=rememberCoroutineScope()
+    val focus=androidx.compose.ui.platform.LocalFocusManager.current
     val create=createNew||!PrivateMedia.enabled
     val changing=createNew&&PrivateMedia.enabled
     var currentPin by remember {mutableStateOf("")}
@@ -42,11 +43,12 @@ internal fun PrivatePinPrompt(close:()->Unit,success:()->Unit,createNew:Boolean=
         ButtonRow {
             PlayerAction(if(busy)uiResources.getString(R.string.ui_checking) else if(changing)uiResources.getString(R.string.ui_save_pin) else if(create)uiResources.getString(R.string.ui_create_pin) else uiResources.getString(R.string.ui_unlock),primary=true,enabled=!busy) {if(!busy){
                 if(!PrivatePin.valid(pin)||create&&pin!=confirm||changing&&!PrivatePin.valid(currentPin))notice=uiResources.getString(R.string.ui_use_6_12_digits_and_matching_pins)
-                else {val value=pin;val previous=currentPin;pin="";confirm="";currentPin="";busy=true;scope.launch {
+                else {val value=pin;val previous=currentPin;pin="";confirm="";currentPin="";focus.clearFocus(force=true);busy=true;scope.launch {
                     try {
                         val okay=withContext(Dispatchers.IO){if(create)PrivateMedia.configure(value,previous.takeIf {changing}) else PrivateMedia.authenticate(value)}
                         if(okay)success() else notice=uiResources.getString(R.string.ui_incorrect_pin)
                     } catch(e:CancellationException){throw e}
+                    catch(_:PrivateSessionClosed){notice=uiResources.getString(R.string.player_private_session_closed)}
                     catch(e:Exception){notice=if(PrivateMedia.state.value.retryElapsed>android.os.SystemClock.elapsedRealtime())uiResources.getString(R.string.ui_too_many_attempts_wait_before_trying_again) else uiResources.getString(R.string.ui_private_storage_is_unavailable)}
                     finally {busy=false}
                 }}
@@ -87,15 +89,30 @@ internal fun PrivateMediaPanel(activity:ComponentActivity) {
             MediaFiles.retain(activity,uri);PrivateItem(uri.toString(),MediaFiles.name(activity,uri))
         }}
     }
-    val folders=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {uri->
-        PrivateMedia.endPicker()
-        if(uri!=null&&PrivateMedia.unlocked.value)importFiles {
-            activity.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            listOf(PrivateItem(uri.toString(),DeviceFiles.name(activity,DeviceFiles.root(uri)),true))
+    var pickingFolder by remember { mutableStateOf(false) }
+    fun addFolder(uri: android.net.Uri) {
+        if (PrivateMedia.unlocked.value) importFiles {
+            if (!LocalMediaFolders.owns(uri)) activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            listOf(PrivateItem(uri.toString(), DeviceFiles.name(activity, DeviceFiles.root(uri)), true))
         }
     }
+    val folders=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {uri->
+        PrivateMedia.endPicker()
+        uri?.let(::addFolder)
+    }
+    if (open && unlocked && pickingFolder) LocalFolderPicker(activity, { pickingFolder = false }, { uri ->
+        pickingFolder = false
+        addFolder(uri)
+    }, useSystemPicker = {
+        pickingFolder = false
+        PrivateMedia.beginPicker()
+        runCatching { folders.launch(null) }.onFailure {
+            PrivateMedia.endPicker()
+            notice = uiResources.getString(R.string.ui_no_folder_picker_is_installed)
+        }
+    }, includePrivate = true)
     BackHandler(enabled=open&&unlocked){if(folder==null)open=false else if(parents.isEmpty())folder=null else parents=parents.dropLast(1)}
-    LaunchedEffect(unlocked){if(!unlocked){open=false;folder=null;parents=emptyList();entries=emptyList()}}
+    LaunchedEffect(unlocked){if(!unlocked){open=false;pickingFolder=false;folder=null;parents=emptyList();entries=emptyList()}}
     LaunchedEffect(folder,parents,unlocked) {
         entries=emptyList()
         val root=folder ?: return@LaunchedEffect
@@ -113,7 +130,7 @@ internal fun PrivateMediaPanel(activity:ComponentActivity) {
             Text(uiResources.getString(R.string.ui_hidden_inside_ember_player_original_files_remain_available_to),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
             ButtonRow {
                 PlayerAction(if(importing)uiResources.getString(R.string.ui_adding_files) else uiResources.getString(R.string.ui_add_files)){if(!importing){PrivateMedia.beginPicker();runCatching {files.launch(arrayOf("video/*","audio/*","application/octet-stream"))}.onFailure {PrivateMedia.endPicker();notice=uiResources.getString(R.string.ui_no_file_picker_is_installed)}}}
-                PlayerAction(uiResources.getString(R.string.ui_add_folder)){if(!importing){PrivateMedia.beginPicker();runCatching {folders.launch(null)}.onFailure {PrivateMedia.endPicker();notice=uiResources.getString(R.string.ui_no_folder_picker_is_installed)}}}
+                PlayerAction(uiResources.getString(R.string.ui_add_folder)){if(!importing) pickingFolder = true}
                 PlayerAction(uiResources.getString(R.string.ui_lock)){PrivateMedia.lock()}
             }
             if(folder==null)LazyColumn(Modifier.fillMaxWidth().heightIn(max=360.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -155,6 +172,7 @@ private fun RemovePrivateProtectionPrompt(close:()->Unit) {
                     if(withContext(Dispatchers.IO){PrivateMedia.removeProtection(current)})close()
                     else notice=uiResources.getString(R.string.ui_incorrect_pin)
                 } catch(e:CancellationException){throw e}
+                  catch(_:PrivateSessionClosed){close()}
                   catch(_:Exception){notice=uiResources.getString(if(PrivateMedia.state.value.retryElapsed>android.os.SystemClock.elapsedRealtime())R.string.ui_too_many_attempts_wait_before_trying_again else R.string.ui_could_not_remove_protection)}
                 finally {busy=false}
             }

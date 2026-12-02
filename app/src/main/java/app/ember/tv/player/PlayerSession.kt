@@ -13,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import app.ember.tv.player.Kind
 import java.util.Locale
@@ -30,9 +31,9 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
     closeSeekPreviews()
     playbackVisit++
     nuvioGuard.reset(url)
-    compareOriginal=false;pictureBypassed=false;pictureSignature=null;pictureEffectsActive=false
+    if (pictureEffectsActive) rebuildStandardForPicture(restoreMedia = false)
+    compareOriginal=false;pictureBypassed=false;pictureSignature=null
     val p = player ?: return
-    playbackEngine?.standard?.setVideoEffects(emptyList())
     hdr10PlusMetadata = false
     decoderLearned = false
     repeatRange.clear()
@@ -105,14 +106,7 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
         .build()
     val audio = audioUrl
-    val factory = mediaSourceFactory(streamDataSources(url, hasSeparateAudio = audio != null))
-    if (audio != null) {
-        // Video and audio come as two streams; play them together.
-        val audioItem = MediaItem.fromUri(audio)
-        p.setMediaSource(MergingMediaSource(factory.createMediaSource(media), factory.createMediaSource(audioItem)))
-    } else {
-        p.setMediaSource(factory.createMediaSource(media))
-    }
+    p.setMediaSource(playbackMediaSource(media))
     p.prepare()
     if (config.seekThumbnails && !privatePlayback) {
         controls.localUri = url.takeIf { fileQueue != null && it.startsWith("content://") }
@@ -129,6 +123,48 @@ internal fun PlayerActivity.start(url: String, title: String, release: String?) 
     userVideoMode?.let { mode -> playbackEngine?.compatibility?.softwareVideo(mode == DecoderMode.FFMPEG || mode == DecoderMode.SOFTWARE) }
     p.playWhenReady = true
     loadMarkers()
+}
+
+@OptIn(UnstableApi::class)
+internal fun PlayerActivity.playbackMediaSource(media: MediaItem): MediaSource {
+    val audio = audioUrl
+    val factory = mediaSourceFactory(streamDataSources(media.localConfiguration?.uri?.toString(), hasSeparateAudio = audio != null))
+    val source = factory.createMediaSource(media)
+    return if (audio == null) source else MergingMediaSource(source, factory.createMediaSource(MediaItem.fromUri(audio)))
+}
+
+@OptIn(UnstableApi::class)
+internal fun PlayerActivity.rebuildStandardForPicture(restoreMedia: Boolean) {
+    val engine = playbackEngine ?: return
+    val p = player ?: return
+    val standard = engine.standard
+    val media = standard.currentMediaItem?.takeIf { restoreMedia }
+    val source = media?.let(::playbackMediaSource)
+    val position = when {
+        standard.isCurrentMediaItemLive && !standard.isCurrentMediaItemSeekable -> C.TIME_UNSET
+        engine.isStandardActive -> p.currentPosition
+        else -> standard.currentPosition
+    }
+    val replacement = buildStandardPlayer()
+    cancelRecovery()
+    engine.replaceStandard(replacement)
+    bindStandardPlayer(replacement, p)
+    pictureEffectsActive = false
+    pictureSignature = null
+    if (engine.isStandardActive) {
+        hdr10PlusMetadata = false
+        videoDecoder = null
+        audioDecoder = null
+        standardAudioTrack = null
+        loudness?.release()
+        loudness = null
+        nuvioGuard.firstFrame = false
+        nuvioGuard.readyAtMs = 0L
+    }
+    if (source != null) {
+        replacement.setMediaSource(source, position)
+        if (engine.isStandardActive) replacement.prepare()
+    }
 }
 
 private fun PlayerActivity.closeSeekPreviews() {

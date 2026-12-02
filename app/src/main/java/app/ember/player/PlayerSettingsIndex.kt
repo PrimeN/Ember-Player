@@ -21,6 +21,7 @@ internal object PlayerSettingsIndex {
         PlayerSettingSection("privacy","privacy",PlayerUiLabels.PRIVATE_MEDIA,R.string.ui_privacy_pin_create_change_remove_protection_private_media_hidden),
         PlayerSettingSection("backups","privacy",R.string.ui_backups,R.string.ui_backup_export_import_restore_password_encrypted_settings),
         PlayerSettingSection("about","about",R.string.ui_about,R.string.ui_about_version_licenses_legal_terms_source_credits),
+        PlayerSettingSection("updates","about",R.string.player_updates_title,R.string.player_updates_search),
         PlayerSettingSection("cache","network",R.string.ui_cache,R.string.ui_cache_management_disposable_clear_image_artwork_thumbnails_temporary_data),
     )
     fun search(query:String,resources:android.content.res.Resources)=sections.filter {it.matches(query,resources)}

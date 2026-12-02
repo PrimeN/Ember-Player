@@ -17,6 +17,21 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35],application=Application::class)
 class NativeTransportRequestsTest {
+    @Test fun thumbnailTransportReadsProgressiveRangesAndDeclinesLiveManifests() {
+        Net.init(RuntimeEnvironment.getApplication())
+        Origin().use { origin -> NativeHttpTransport(emptyMap(),listOf(origin.url)).use { transport ->
+            val media=transport.exposePreview("${origin.url}/video?size=long","Movie.mp4"){it}
+            val partial=connection(media,"bytes=2-4")
+            try {
+                assertEquals(206,partial.responseCode)
+                assertEquals("234",partial.inputStream.bufferedReader().use {it.readText()})
+            } finally {partial.disconnect()}
+            val opaque=transport.exposePreview("${origin.url}/opaque","Live video"){it}
+            val live=connection(opaque)
+            try { assertEquals(502,live.responseCode) } finally {live.disconnect()}
+            assertEquals(2,origin.requests.size)
+        } }
+    }
     private fun connection(url:String,range:String?=null,head:Boolean=false):HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout=3000;readTimeout=3000

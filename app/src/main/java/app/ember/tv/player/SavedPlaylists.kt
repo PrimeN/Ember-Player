@@ -7,6 +7,9 @@ import app.ember.player.storage.TokenStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 @Serializable
 internal data class NetworkQueueEntry(val accountId:String,val path:String,val size:Long)
@@ -28,8 +31,9 @@ internal class SavedPlaylists(private val readValue:()->String?,private val writ
         require(values.size<=50&&values.all(::valid)&&values.distinctBy {it.id}.size==values.size)
         return values
     }
+    private fun writeMembership(value:String)=writeValue(value).also {saved->if(saved)membership.update {it+1}}
     fun resetUnreadable():Boolean=synchronized(lock) {
-        app.ember.player.storage.resetUnreadableList(::load){writeValue("[]")}
+        app.ember.player.storage.resetUnreadableList(::load){writeMembership("[]")}
     }
     fun readForDisplay():List<SavedPlaylist> = load()
     fun read():List<SavedPlaylist> = runCatching {load()}.getOrDefault(emptyList())
@@ -42,7 +46,7 @@ internal class SavedPlaylists(private val readValue:()->String?,private val writ
         if(!valid(value))return@synchronized false
         val updated=values.filterNot {it.id==value.id}+value
         val encoded=json.encodeToString(updated)
-        encoded.length<=16*1024*1024 && writeValue(encoded)
+        encoded.length<=16*1024*1024 && writeMembership(encoded)
     }
     fun rename(id:String,name:String):Boolean=synchronized(lock) {
         val values=runCatching {load()}.getOrNull() ?: return@synchronized false
@@ -74,11 +78,11 @@ internal class SavedPlaylists(private val readValue:()->String?,private val writ
         val index=(if(at<value.index)value.index-1 else value.index).coerceAtMost(entries.lastIndex)
         val updated=if(entries.isEmpty())values.filterNot {it.id==id}
             else values.map {if(it.id==id)it.copy(entries=entries,index=index) else it}
-        writeValue(json.encodeToString(updated))
+        writeMembership(json.encodeToString(updated))
     }
     fun remove(id:String):Boolean=synchronized(lock) {
         val values=runCatching {load()}.getOrNull() ?: return@synchronized false
-        writeValue(json.encodeToString(values.filterNot {it.id==id}))
+        writeMembership(json.encodeToString(values.filterNot {it.id==id}))
     }
     fun progress(id:String,key:String,at:Int?=null):Boolean=synchronized(lock) {
         val values=runCatching {load()}.getOrNull() ?: return@synchronized false
@@ -89,6 +93,8 @@ internal class SavedPlaylists(private val readValue:()->String?,private val writ
         writeValue(json.encodeToString(values.map {if(it.id==id)it.copy(index=index) else it}))
     }
     companion object {
+        private val membership=MutableStateFlow(0L)
+        val membershipRevision=membership.asStateFlow()
         private val lock=Any()
         private val json=Json {ignoreUnknownKeys=true}
         fun valid(value:SavedPlaylist):Boolean = value.id.isNotBlank() && value.id.length<=80 && value.name.isNotBlank() && value.name.length<=80 &&

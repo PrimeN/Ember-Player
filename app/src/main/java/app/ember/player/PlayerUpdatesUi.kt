@@ -1,0 +1,180 @@
+package app.ember.player
+
+import android.app.Application
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.tv.material3.Text
+import app.ember.tv.BuildConfig
+import app.ember.tv.R
+import app.ember.tv.ui.DialogHeading
+import app.ember.tv.ui.Mute
+import app.ember.tv.ui.SwitchChip
+import app.ember.tv.ui.TvDialog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+
+internal class PlayerUpdatePreferences(context: Context) {
+    private val prefs = context.getSharedPreferences("playerUpdates", Context.MODE_PRIVATE)
+    var automatic: Boolean
+        get() = prefs.getBoolean("automatic", true)
+        set(value) { prefs.edit().putBoolean("automatic", value).apply() }
+
+    fun recordCheck() { prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply() }
+
+    fun beginAutomaticCheck(): Boolean = synchronized(lock) {
+        val elapsed = System.currentTimeMillis() - prefs.getLong("lastCheck", 0L)
+        if (!automatic || elapsed in 0 until 24 * 3600_000L) return false
+        recordCheck()
+        true
+    }
+
+    private companion object { val lock = Any() }
+}
+
+internal suspend fun checkPlayerUpdateOnStart(context: Context) {
+    if (!PlayerUpdater.supported(context) || !PlayerUpdatePreferences(context).beginAutomaticCheck()) return
+    try {
+        val release = PlayerUpdater.latest()
+        if (release != null && PlayerUpdater.newer(release.version, BuildConfig.VERSION_NAME)) {
+            Toast.makeText(context, context.getString(R.string.player_update_available_on_start, release.version), Toast.LENGTH_LONG).show()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // An unavailable release feed should never interfere with opening the library.
+    }
+}
+
+internal class PlayerUpdatesViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = PlayerUpdatePreferences(app)
+    private var operation: Job? = null
+    var automatic by mutableStateOf(prefs.automatic)
+        private set
+    var release by mutableStateOf<PlayerRelease?>(null)
+        private set
+    var message by mutableIntStateOf(0)
+        private set
+    var checking by mutableStateOf(false)
+        private set
+    var progress by mutableStateOf<Float?>(null)
+        private set
+
+    fun toggleAutomatic() {
+        automatic = !automatic
+        prefs.automatic = automatic
+    }
+
+    fun check() {
+        if (operation?.isActive == true) return
+        checking = true
+        message = R.string.player_update_checking
+        operation = viewModelScope.launch {
+            try {
+                val latest = PlayerUpdater.latest()
+                prefs.recordCheck()
+                release = latest?.takeIf { PlayerUpdater.newer(it.version, BuildConfig.VERSION_NAME) }
+                message = when {
+                    release != null -> 0
+                    latest != null -> R.string.player_update_current
+                    else -> R.string.player_update_no_release
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message = R.string.player_update_check_failed
+            } finally {
+                checking = false
+            }
+        }
+    }
+
+    fun install(context: Context) {
+        val selected = release ?: return
+        if (operation?.isActive == true) return
+        try {
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                message = if (PlayerUpdater.enableInstall(context)) R.string.player_update_allow_installs
+                    else R.string.player_update_installer_unavailable
+                return
+            }
+        } catch (_: SecurityException) {
+            message = R.string.player_update_installer_unavailable
+            return
+        }
+        progress = 0f
+        message = R.string.player_update_downloading
+        operation = viewModelScope.launch {
+            try {
+                val job = coroutineContext[Job]
+                val apk = PlayerUpdater.download(context.applicationContext, selected) { fraction ->
+                    viewModelScope.launch { if (job?.isActive == true) progress = fraction }
+                }
+                ensureActive()
+                // Use the application context so rotation cannot keep an obsolete Settings activity alive.
+                val app = getApplication<Application>()
+                val intent = PlayerUpdater.installIntent(app, apk)
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                message = if (runCatching { app.startActivity(intent) }.isSuccess) R.string.player_update_confirm_install
+                    else R.string.player_update_installer_unavailable
+            } catch (e: CancellationException) {
+                message = R.string.player_update_cancelled
+                throw e
+            } catch (_: Exception) {
+                message = R.string.player_update_download_failed
+            } finally {
+                progress = null
+            }
+        }
+    }
+
+    fun cancelDownload() { if (progress != null) operation?.cancel() }
+}
+
+@Composable
+internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
+    val context = LocalContext.current
+    val enabled = remember(context) { PlayerUpdater.supported(context) }
+    var notes by remember { mutableStateOf(false) }
+    PlayerSection(stringResource(R.string.player_updates_title)) {
+        Text(stringResource(R.string.player_update_version, BuildConfig.VERSION_NAME), color = Mute)
+        if (!enabled) {
+            Text(stringResource(if (BuildConfig.DEBUG) R.string.player_update_debug else R.string.player_update_store), color = Mute)
+            return@PlayerSection
+        }
+        val busy = state.checking || state.progress != null
+        SwitchChip(stringResource(R.string.player_update_automatic), state.automatic, onClick = state::toggleAutomatic)
+        PlayerAction(stringResource(R.string.player_update_check), enabled = !busy, onClick = state::check)
+        if (state.message != 0) Text(stringResource(state.message), color = Mute)
+        state.release?.let { release ->
+            Text(stringResource(R.string.player_update_available, release.version), color = Mute)
+            if (release.notes.isNotBlank()) PlayerAction(stringResource(R.string.player_update_notes)) { notes = true }
+            PlayerAction(stringResource(R.string.player_update_install), primary = true, enabled = !busy) { state.install(context) }
+            if (notes) TvDialog({ notes = false }) {
+                DialogHeading(stringResource(R.string.player_update_notes))
+                Column(Modifier.weight(1f, fill = false).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text(release.notes)
+                }
+                PlayerAction(stringResource(R.string.ui_close)) { notes = false }
+            }
+        }
+        state.progress?.let { value ->
+            LinearProgressIndicator(progress = { value }, modifier = Modifier.fillMaxWidth())
+            PlayerAction(stringResource(R.string.ui_cancel), onClick = state::cancelDownload)
+        }
+    }
+}

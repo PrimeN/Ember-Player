@@ -135,6 +135,18 @@ class PlaybackOverlayTest {
         assertEquals(1,pickedSubtitle)
         compose.onNodeWithTag("player_subtitles").assertIsFocused()
     }
+    @Test fun trackChoicesStayInTheBottomCornerAndAcceptATap() {
+        val s=state(PlayerInterfaces.EMBER);show(s,width=480,height=320)
+        click("player_audio")
+        val scene=compose.onNodeWithTag("scene").fetchSemanticsNode().boundsInRoot
+        val panel=compose.onNodeWithTag("player_track_sheet").fetchSemanticsNode().boundsInRoot
+        assertTrue(panel.right > scene.center.x)
+        assertTrue(panel.bottom > scene.center.y)
+        compose.onNodeWithText("English · Atmos").assertIsSelected().assertIsFocused()
+        compose.onNodeWithText("French · Stereo").performTouchInput {click()}
+        assertEquals(1,pickedAudio)
+        compose.onNodeWithTag("player_audio").assertIsFocused()
+    }
     @Test fun closingAListWithoutChoosingDoesNotChangeTheTrack() {
         val s=state();show(s);click("player_audio")
         compose.runOnIdle {s.sheet=null}
@@ -186,7 +198,8 @@ class PlaybackOverlayTest {
         show(s);click("player_audio")
         compose.onNodeWithText("Track 35").assertIsDisplayed().assertIsFocused()
         compose.onRoot().performKeyInput {keyDown(Key.DirectionLeft);keyUp(Key.DirectionLeft)}
-        compose.onNodeWithTag("player_play").assertIsNotFocused()
+        compose.onNodeWithText("Track 35").assertIsFocused()
+        compose.onNodeWithTag("player_play").assertDoesNotExist()
     }
     @Test fun skipActionSitsAboveTheDockWithLargeText() {
         val s=state().apply {skipLabel="Skip intro"};show(s,640,400,1.5f)

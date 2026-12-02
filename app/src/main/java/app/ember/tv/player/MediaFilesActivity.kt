@@ -47,6 +47,7 @@ class MediaFilesActivity:ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         openedProfile=Prefs(this).currentProfile
+        lifecycleScope.launch { app.ember.player.checkPlayerUpdateOnStart(this@MediaFilesActivity) }
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContent {
             val prefs=remember {Prefs(this)}

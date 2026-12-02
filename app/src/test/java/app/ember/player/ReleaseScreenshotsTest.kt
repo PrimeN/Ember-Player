@@ -72,6 +72,12 @@ class ReleaseSettingsScreenshotsTest {
         compose.onNodeWithText("Search settings").assertIsDisplayed()
         compose.onRoot().saveScreenshot("settings")
     }
+    @Test @Config(qualifiers="w960dp-h540dp-land-television-xhdpi")
+    fun televisionSettings() {
+        compose.onNodeWithTag("settingsCategories").assertIsDisplayed()
+        compose.onNodeWithText("Controls · Ember").assertIsDisplayed()
+        compose.onRoot().saveScreenshot("settings-tv")
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

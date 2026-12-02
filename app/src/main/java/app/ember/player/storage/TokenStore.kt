@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 
 /**
- * Keeps sign-in tokens, API keys and private source details encrypted with an AES-256-GCM key
+ * Keeps sign-in tokens, API keys and private source details encrypted with an AES-GCM key
  * held in the Android Keystore (see [SecretVault]). Opening it touches the Keystore, so every
  * TokenStore shares one copy per process.
  *

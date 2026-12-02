@@ -101,8 +101,12 @@ internal object DeviceFiles {
     fun validName(name: String) = name.isNotBlank() && name == name.trim() && name.length <= 180 && name !in setOf(".", "..") && name.none { it == '/' || it == '\\' || it.isISOControl() }
     fun root(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
     fun retain(context: Context, uri: Uri) {
+        if (LocalMediaFolders.owns(uri)) return
         try {context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)}
         catch (_:SecurityException) {context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+    }
+    fun writable(context: Context, tree: Uri): Boolean = context.contentResolver.persistedUriPermissions.any {
+        it.uri == tree && it.isWritePermission
     }
     fun name(context: Context, uri: Uri): String = context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), android.os.Bundle.EMPTY, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null

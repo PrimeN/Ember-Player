@@ -112,8 +112,11 @@ object AudioPresets {
 
 
 object PlayerShortcuts {
-    val defaults = listOf("audio", "subtitles", "speed", "zoom")
-    val choices = listOf("audio" to R.string.ui_audio_track, "subtitles" to R.string.ui_subtitles, "speed" to R.string.ui_playback_speed, "zoom" to R.string.ui_picture_fit, "delay" to R.string.ui_lip_sync, "decoder" to R.string.ui_video_decoder, "effects" to R.string.ui_audio_effects, "chapters" to R.string.ui_chapters, "queue" to R.string.ui_queue)
+    val defaults = listOf("engine", "speed", "hud")
+    val choices = listOf("engine" to R.string.ui_playback_engine, "speed" to R.string.ui_playback_speed,
+        "hud" to R.string.pl_playback_stats_hud, "audio" to R.string.ui_audio_track, "subtitles" to R.string.ui_subtitles,
+        "zoom" to R.string.ui_picture_fit, "delay" to R.string.ui_lip_sync, "decoder" to R.string.ui_video_decoder,
+        "effects" to R.string.ui_audio_effects, "chapters" to R.string.ui_chapters, "queue" to R.string.ui_queue)
     fun normalized(values: List<String>) = values.filter { value -> choices.any { it.first == value } }.distinct().take(8)
 }
 

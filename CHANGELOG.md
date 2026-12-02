@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [1.0.1]
+
+### Library and updates
+
+- Browse internal storage and mounted drives with Ember Player’s folder picker. Use it for library folders, private media and nearby subtitles.
+- Fit at least six and a quarter posters per row on TV. Reduce spacing in TV settings and share Launcher’s colour options.
+- Generate thumbnails for supported library media and show watched, playlist and resume indicators on poster cards.
+- Add daily and manual update checks, release notes and verified installations from Settings → About → Updates in GitHub builds. Google Play builds use Play updates.
+- Streamline playback settings and open audio and subtitle pickers in the bottom corner. Restore remote focus to the control that opened a picker.
+- Fix private-media PIN setup when local encrypted storage takes time to initialize.
+
+### Playback
+
+- Keep HDR, Dolby Vision and protected video on Media3’s direct rendering path. Rebuild playback at the current position when disabling an active effects pipeline.
+- Keep mpv’s HDR peak analysis off until it is enabled in picture settings.
 - Adopt Ember Launcher 1.5.0’s Media3 fork and per-instance mpv engine for standard and compatibility playback. Use Launcher’s native ASS rendering, AVI timing corrections, Dolby Vision conversion and startup recovery.
 - Add automatic, manual and ARC soundbar passthrough profiles, plus opt-in IEC surround output. Retain the existing page-aligned IAMF decoder and local PCM fallback for supported IAMF and MPEG-H tracks.
 - Generate seek thumbnails in the background for eligible streamed files, with separate 4K/HDR opt-in. Add centre-channel dialogue boost for decoded surround.

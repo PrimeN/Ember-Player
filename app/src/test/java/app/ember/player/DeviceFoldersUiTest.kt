@@ -43,6 +43,9 @@ class DeviceFoldersUiTest {
         for(i in 1..16)assertTrue(store.add(DeviceFolder("content://device.files/tree/$i","Folder $i")))
         compose.setContent {PlayerTheme(Prefs(compose.activity)){Column(Modifier.verticalScroll(rememberScrollState())) {DeviceFilesPanel(compose.activity)}}}
         compose.onNodeWithText("Add a media folder").performSemanticsAction(SemanticsActions.OnClick){it()}
+        compose.onNodeWithText("Choose a folder").assertIsDisplayed()
+        compose.runOnIdle { assertNull(shadowOf(compose.activity).nextStartedActivityForResult) }
+        compose.onNodeWithText("Browse other providers").performClick()
         compose.runOnIdle {
             val shadow=shadowOf(compose.activity)
             val picker=shadow.nextStartedActivityForResult

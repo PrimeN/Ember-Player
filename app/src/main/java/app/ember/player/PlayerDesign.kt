@@ -26,8 +26,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.ember.tv.ui.Focusable
+import app.ember.tv.ui.OnPillColor
+import app.ember.tv.ui.PillColor
 import app.ember.tv.ui.TvTokens
+import app.ember.tv.ui.Wash
 
 internal val LocalPlayerDesign=staticCompositionLocalOf {false}
 internal val LocalPlayerTelevision=staticCompositionLocalOf {true}
@@ -50,13 +54,21 @@ internal fun PlayerTouchSurface(onClick:()->Unit,onLongClick:(()->Unit)?,modifie
 internal fun PlayerAction(label:String,icon:ImageVector?=null,modifier:Modifier=Modifier,primary:Boolean=false,enabled:Boolean=true,destructive:Boolean=false,maxLines:Int=2,onClick:()->Unit) {
     val scheme=androidx.tv.material3.MaterialTheme.colorScheme
     if(LocalPlayerTelevision.current) {
-        Focusable(onClick,modifier.heightIn(min=48.dp),enabled=enabled,
-            container=when {destructive->scheme.errorContainer;primary->scheme.primaryContainer;else->Color.Transparent},
+        val settings=LocalTvSettingsTitle.current!=null
+        val height=if(settings)Modifier else Modifier.heightIn(min=48.dp)
+        val labelStyle=androidx.tv.material3.MaterialTheme.typography.labelLarge.let {
+            if(settings)it.copy(fontSize=TvTokens.Type.Label.sp,lineHeight=20.sp) else it
+        }
+        Focusable(onClick,modifier.then(height),enabled=enabled,
+            radius=if(settings)TvTokens.Shape.Pill else TvTokens.Shape.Card,
+            container=when {destructive->scheme.errorContainer;primary->scheme.primaryContainer;settings->Wash;else->Color.Transparent},
             contentColor=when {destructive->scheme.onErrorContainer;primary->scheme.onPrimaryContainer;else->scheme.onSurface},
-            focusedContainer=if(destructive)scheme.error else scheme.primary,focusedContent=if(destructive)scheme.onError else scheme.onPrimary,outline=false,focusedScale=1.02f) {
+            focusedContainer=when {destructive->scheme.error;settings->PillColor;else->scheme.primary},
+            focusedContent=when {destructive->scheme.onError;settings->OnPillColor;else->scheme.onPrimary},
+            outline=false,focusedScale=if(settings)TvTokens.Focus.Control else 1.02f) {
             CompositionLocalProvider(LocalContentColor provides androidx.tv.material3.LocalContentColor.current) {
-                Row(Modifier.padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    icon?.let {Icon(it,null,Modifier.size(20.dp))};Text(label,style=androidx.tv.material3.MaterialTheme.typography.labelLarge,maxLines=maxLines,overflow=TextOverflow.Ellipsis)
+                Row(Modifier.padding(horizontal=if(settings)12.dp else 18.dp,vertical=if(settings)5.dp else 12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    icon?.let {Icon(it,null,Modifier.size(20.dp))};Text(label,style=labelStyle,maxLines=maxLines,overflow=TextOverflow.Ellipsis)
                 }
             }
         }
@@ -91,6 +103,18 @@ internal fun PlayerHeading(title:String,modifier:Modifier=Modifier,back:(()->Uni
 
 @Composable
 internal fun PlayerSection(title:String,modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit) {
+    val tvTitle = LocalTvSettingsTitle.current
+    if (tvTitle != null) {
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (title != tvTitle) Text(title, fontSize = TvTokens.Type.Label.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() })
+            val typography = androidx.tv.material3.MaterialTheme.typography
+            androidx.tv.material3.MaterialTheme(
+                typography = typography.copy(bodySmall = typography.bodySmall.copy(fontSize = TvTokens.Type.Compact.sp, lineHeight = 18.sp))
+            ) { content() }
+        }
+        return
+    }
     Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         PlayerSectionTitle(title)
         Surface(color=MaterialTheme.colorScheme.surfaceContainer,shape=RoundedCornerShape(TvTokens.Shape.Panel.dp)) {

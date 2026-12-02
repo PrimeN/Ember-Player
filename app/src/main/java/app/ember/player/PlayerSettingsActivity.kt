@@ -17,6 +17,7 @@ import app.ember.tv.ui.*
 import kotlinx.coroutines.*
 
 class PlayerSettingsActivity:ComponentActivity() {
+    internal val updates by lazy { androidx.lifecycle.ViewModelProvider(this)[PlayerUpdatesViewModel::class.java] }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
@@ -217,6 +218,7 @@ private fun PlayerSettingsActivity.SettingsContent(id:String,prefs:Prefs,config:
         "backups"->PlayerSection(uiResources.getString(R.string.ui_backups)) {
             PlayerBackupSettings {refresh()}
         }
+        "updates" -> PlayerUpdatesSettings(updates)
         "about"->PlayerSection(uiResources.getString(R.string.ui_about)) {
             PlayerBrandLockup()
             Text(uiResources.getString(R.string.ui_an_independent_player_for_android_and_android_tv_no),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)

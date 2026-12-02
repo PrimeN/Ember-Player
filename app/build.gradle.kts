@@ -222,7 +222,13 @@ android {
     } }
     packaging { jniLibs { pickFirsts += "lib/*/libc++_shared.so" } }
     compileSdk = 37
+    val githubUpdater = providers.gradleProperty("githubUpdater").orNull == "true"
+    if (githubUpdater) sourceSets.getByName("release").apply {
+        manifest.srcFile("src/githubUpdater/AndroidManifest.xml")
+        res.srcDir("src/githubUpdater/res")
+    }
     defaultConfig {
+        buildConfigField("boolean", "GITHUB_UPDATER", "false")
         applicationId = "app.ember.player"
         externalNativeBuild {
             cmake {
@@ -231,8 +237,8 @@ android {
         }
         minSdk = 29
         targetSdk = 36
-        versionCode = 1000
-        versionName = "1.0.0"
+        versionCode = 1001
+        versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += if (includePerformanceTests) listOf(profileAbi) else listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -252,6 +258,7 @@ android {
     buildTypes {
         debug { isPseudoLocalesEnabled = true; applicationIdSuffix = ".debug"; versionNameSuffix = "-debug" }
         release {
+            buildConfigField("boolean", "GITHUB_UPDATER", githubUpdater.toString())
             if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true

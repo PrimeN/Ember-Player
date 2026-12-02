@@ -63,6 +63,10 @@ internal fun PlayerNavigationRow(title:String,description:String,icon:ImageVecto
 
 @Composable
 internal fun PlayerSettingsBrowser(close:()->Unit,content:@Composable (String)->Unit) {
+    if (LocalPlayerTelevision.current) {
+        PlayerTvSettings(close, content)
+        return
+    }
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
     var query by rememberSaveable {mutableStateOf("")}

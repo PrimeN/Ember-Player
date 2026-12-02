@@ -27,7 +27,16 @@ internal object UsbMedia {
             name?.takeIf {it !in setOf("external","external_primary","internal")}?.let {UsbDrive(it,volume.getDescription(context).take(120))}
         }
     }.getOrDefault(emptyList())
-    fun volume(uri:String):String?=runCatching {Uri.parse(uri).takeIf {it.scheme=="content"&&it.authority=="media"}?.pathSegments?.firstOrNull()?.takeIf {it !in setOf("external","external_primary","internal")}}.getOrNull()
+    fun volume(uri: String): String? = runCatching {
+        val source = Uri.parse(uri)
+        when {
+            LocalMediaFolders.owns(source) ->
+                android.provider.DocumentsContract.getDocumentId(source).substringBefore(':').takeUnless { it == "primary" }
+            source.scheme == "content" && source.authority == "media" ->
+                source.pathSegments.firstOrNull()?.takeUnless { it in setOf("external", "external_primary", "internal") }
+            else -> null
+        }
+    }.getOrNull()
     fun page(context:Context,drive:UsbDrive,after:Long=0,signal:CancellationSignal=CancellationSignal(),check:()->Unit={}):UsbPage {
         require(after>=0)
         val collection=MediaStore.Files.getContentUri(drive.volume)

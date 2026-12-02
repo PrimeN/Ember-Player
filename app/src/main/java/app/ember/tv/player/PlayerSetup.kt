@@ -104,15 +104,6 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
 
     applyZoom()
     if (advanced) handler.post(statsTicker)
-    val trackSelector = DefaultTrackSelector(this)
-    trackSelector.setParameters(
-        trackSelector.buildUponParameters().apply {
-            setTunnelingEnabled(config.tunneling)
-            // Allow the full channel count and the highest quality the hardware reports.
-            setMaxAudioChannelCount(Int.MAX_VALUE)
-        },
-    )
-
     // Media links can redirect and high-bitrate sources may need longer timeouts.
     audioDelay.us = config.audioDelayMs * 1000L
     // Dolby Vision only where the screen shows it; projectors and most TVs without it get the HDR10 picture.
@@ -126,20 +117,7 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
         com.nuvio.tv.libass.media.AssHandler()
     } else null
     assHandler = ass
-    val renderers = Playback.Renderers(this, config, audioDelay, codecs, decoderManager, audioEffectState, nativeSubtitles = ass != null)
-    val standard = ExoPlayer.Builder(this, if (ass == null) renderers else assRenderers(ass, renderers))
-        .setTrackSelector(trackSelector)
-        .setLoadControl(Playback.loadControl(config, this){config})
-        .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-        .setHandleAudioBecomingNoisy(true)
-        .setMediaSourceFactory(mediaSourceFactory(streamDataSources()))
-        .setVideoChangeFrameRateStrategy(
-            if (config.frameRate == "seamless") C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
-            else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF,
-        )
-        .build()
-
-    statsAudioSink = renderers.playbackAudioSink
+    val standard = buildStandardPlayer()
     playbackEngine=PlaybackEngine(this,standard,{renderConfig().copy(passthrough=config.passthrough&&!codecs.pcm)},
         recoveryAllowed={userVideoMode==null && userAudioMode==null}, recovery = decoderRecovery) { compatible ->
         view.findViewById<android.view.ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)?.let { frame ->
@@ -149,7 +127,9 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
                     child.visibility = if (compatible) View.GONE else View.VISIBLE
             }
         }
-        pictureBypassed=false;pictureSignature=null;pictureEffectsActive=false
+        pictureBypassed = false
+        pictureSignature = null
+        if (compatible && pictureEffectsActive) rebuildStandardForPicture(restoreMedia = true)
         videoDecoder=if(compatible)resources.getString(R.string.ui_compatibility_engine) else null
         standardAudioTrack = null
         loudness?.release();loudness=null
@@ -195,141 +175,12 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
         playbackEngine?.compatibility?.audioDelay(audioDelay.us / 1000)
         changed(); updateSoundLabel()
     }
-    decoderManager.attach(standard)
-    if(config.ffmpegVideo=="always")useFfmpegVideo(p)
-    // Renderer priority already implements "prefer software". Forcing FFmpeg here
-    // disables MPEG-H and device-only formats such as AC-4 in Nextlib's controller.
-
     if (ass != null) {
-        ass.init(standard)
         view.findViewById<android.view.ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)?.let { attachAssOverlay(ass, it) }
     }
-    val assFrames = ass?.frameListener()
-    p.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, format, output ->
-        assFrames?.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, output)
-        if (!format.frameRate.isFinite() || format.frameRate <= 0f) {
-            val cadence = frameCadence
-            cadence.sample(presentationTimeUs)?.let { fps ->
-                handler.post {
-                    if (player === p && frameCadence === cadence) {
-                        measuredFrameRate = fps
-                        matchDisplayMode(p, format, fps)
-                    }
-                }
-            }
-        }
-        if (!hdr10PlusMetadata && output?.containsKey("hdr10-plus-info") == true)
-            hdr10PlusMetadata = runCatching { output.getByteBuffer("hdr10-plus-info")?.hasRemaining() == true }.getOrDefault(false)
-        if (animateAssOverlay) {
-            handler.removeCallbacks(subtitleVideoFrame)
-            handler.post(subtitleVideoFrame)
-        }
-    }
+    bindStandardPlayer(standard, p)
+    if(config.ffmpegVideo=="always")useFfmpegVideo(p)
     p.addListener(nuvioGuardListener())
-    p.addAnalyticsListener(object : AnalyticsListener {
-        override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
-            hdr10PlusMetadata = false
-            val visit=playbackVisit
-            handler.post {
-                if (player === p && playbackVisit == visit) {
-                    matchDisplayMode(p, format)
-                    applyPictureEnhancement(format)
-                }
-            }
-            playbackEngine?.restartQualityWindow()
-            decoderLearned = false
-        }
-        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
-            videoDecoder = decoderName
-            playbackEngine?.restartQualityWindow()
-            decoderLearned = false
-        }
-
-        private val underruns = ArrayDeque<Long>()
-
-        override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
-            if (playbackEngine?.compatibility != null) return
-            underruns.clear()
-            standardAudioTrack = audioTrackConfig
-            updateSoundLabel()
-        }
-
-        override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
-            if (player !== p || playbackEngine?.compatibility != null || !p.playWhenReady) return
-            audioUnderruns++
-            if (codecs.pcm) return
-            val output = standardAudioTrack?.takeUnless { it.offload } ?: return
-            val id = PassthroughHealth.id(output.encoding) ?: return
-            if (id in codecs.blockedPassthrough) return
-            val now = eventTime.realtimeMs
-            underruns.addLast(now)
-            while (underruns.isNotEmpty() && now - underruns.first() > PassthroughHealth.UNDERRUN_WINDOW_MS) {
-                underruns.removeFirst()
-            }
-            if (underruns.size >= PassthroughHealth.UNDERRUN_STORM) {
-                underruns.clear()
-                if (PassthroughHealth.record(this@createPlayer, id)) {
-                    codecs.blockedPassthrough = codecs.blockedPassthrough + id
-                }
-                val visit = playbackVisit
-                handler.post {
-                    if (player === p && playbackVisit == visit && standardAudioTrack == output && p.playWhenReady) {
-                        recover(PlaybackException(null, null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED))
-                    }
-                }
-            }
-        }
-
-        override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
-            val active = standardAudioTrack ?: return
-            if (active.encoding == audioTrackConfig.encoding && active.sampleRate == audioTrackConfig.sampleRate &&
-                active.channelConfig == audioTrackConfig.channelConfig && active.offload == audioTrackConfig.offload) {
-                standardAudioTrack = null
-                updateSoundLabel()
-            }
-        }
-
-        override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
-            if (player === p) audioDecoder = decoderName
-        }
-
-        override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
-            if (player === p && audioDecoder == decoderName) audioDecoder = null
-        }
-
-        override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
-            bandwidth = bitrateEstimate
-            if (totalLoadTimeMs > 0) loadSpeed = totalBytesLoaded * 8_000 / totalLoadTimeMs
-        }
-
-        override fun onLoadError(
-            eventTime: AnalyticsListener.EventTime,
-            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
-            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
-            error: java.io.IOException,
-            wasCanceled: Boolean,
-        ) {
-            val type = mediaLoadData.dataType
-            if (player === p && playbackEngine?.compatibility == null &&
-                (type == C.DATA_TYPE_MEDIA || type == C.DATA_TYPE_MANIFEST)) streamLoadErrors++
-        }
-
-        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
-            dropped += droppedFrames
-        }
-
-        override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
-            // Volume boost is tied to the sound session; follow it to the new one.
-            loudness?.let { runCatching { it.release() } }
-            loudness = null
-            if (boostLevel > 0) setBoost(boostLevel)
-        }
-
-        override fun onAudioInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
-            val visit=playbackVisit
-            handler.post {if(player===p && playbackVisit==visit)applyPictureEnhancement()}
-        }
-    })
 
     p.addListener(object : Player.Listener {
         override fun onEvents(player:Player,events:Player.Events){
@@ -426,7 +277,9 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
                 p.currentMediaItem?.buildUpon()?.setMimeType(manifest)?.build()?.let { media ->
                     triedAdaptiveManifest = true
                     playbackEngine?.recordManifestMime(manifest)
-                    p.setMediaSource(mediaSourceFactory(streamDataSources(currentUrl)).createMediaSource(media), p.currentPosition)
+                    val position = p.currentPosition
+                    if (pictureEffectsActive) rebuildStandardForPicture(restoreMedia = false)
+                    p.setMediaSource(playbackMediaSource(media), position)
                     p.prepare()
                     return
                 }
@@ -503,4 +356,172 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
     start(url, title, intent.getStringExtra(PlayRequest.EXTRA_RELEASE))
     view.requestFocus()
     handler.postDelayed(saver, 5_000)
+}
+
+
+@OptIn(UnstableApi::class)
+internal fun PlayerActivity.buildStandardPlayer(): ExoPlayer {
+    val trackSelector = DefaultTrackSelector(this)
+    trackSelector.setParameters(
+        trackSelector.buildUponParameters().apply {
+            setTunnelingEnabled(config.tunneling)
+            // Allow the full channel count and the highest quality the hardware reports.
+            setMaxAudioChannelCount(Int.MAX_VALUE)
+        },
+    )
+
+    val ass = assHandler
+    val renderers = Playback.Renderers(this, config, audioDelay, codecs, decoderManager, audioEffectState, nativeSubtitles = ass != null)
+    return ExoPlayer.Builder(this, if (ass == null) renderers else assRenderers(ass, renderers))
+        .setTrackSelector(trackSelector)
+        .setLoadControl(Playback.loadControl(config, this){config})
+        .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+        .setHandleAudioBecomingNoisy(true)
+        .setMediaSourceFactory(mediaSourceFactory(streamDataSources()))
+        .setVideoChangeFrameRateStrategy(
+            if (config.frameRate == "seamless") C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+            else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF,
+        )
+        .build().also { statsAudioSink = renderers.playbackAudioSink }
+}
+
+@OptIn(UnstableApi::class)
+internal fun PlayerActivity.bindStandardPlayer(standard: ExoPlayer, p: ExoPlayer) {
+    decoderManager.detach()
+    decoderManager.attach(standard)
+    val ass = assHandler
+    ass?.init(standard)
+    fun isCurrentStandard() = player === p &&
+        playbackEngine?.let { it.standard === standard && it.isStandardActive } == true
+    val assFrames = ass?.frameListener()
+    standard.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, format, output ->
+        assFrames?.onVideoFrameAboutToBeRendered(presentationTimeUs, releaseTimeNs, format, output)
+        if (!format.frameRate.isFinite() || format.frameRate <= 0f) {
+            val cadence = frameCadence
+            cadence.sample(presentationTimeUs)?.let { fps ->
+                handler.post {
+                    if (isCurrentStandard() && frameCadence === cadence) {
+                        measuredFrameRate = fps
+                        matchDisplayMode(p, format, fps)
+                    }
+                }
+            }
+        }
+        if (!hdr10PlusMetadata && output?.containsKey("hdr10-plus-info") == true)
+            hdr10PlusMetadata = runCatching { output.getByteBuffer("hdr10-plus-info")?.hasRemaining() == true }.getOrDefault(false)
+        if (animateAssOverlay) {
+            handler.removeCallbacks(subtitleVideoFrame)
+            handler.post(subtitleVideoFrame)
+        }
+    }
+    standard.addAnalyticsListener(object : AnalyticsListener {
+        override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
+            if (!isCurrentStandard()) return
+            hdr10PlusMetadata = false
+            val visit=playbackVisit
+            handler.post {
+                if (isCurrentStandard() && playbackVisit == visit) {
+                    matchDisplayMode(p, format)
+                    applyPictureEnhancement(format)
+                }
+            }
+            playbackEngine?.restartQualityWindow()
+            decoderLearned = false
+        }
+        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            if (!isCurrentStandard()) return
+            videoDecoder = decoderName
+            playbackEngine?.restartQualityWindow()
+            decoderLearned = false
+        }
+
+        private val underruns = ArrayDeque<Long>()
+
+        override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+            if (!isCurrentStandard()) return
+            underruns.clear()
+            standardAudioTrack = audioTrackConfig
+            updateSoundLabel()
+        }
+
+        override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+            if (!isCurrentStandard() || !p.playWhenReady) return
+            audioUnderruns++
+            if (codecs.pcm) return
+            val output = standardAudioTrack?.takeUnless { it.offload } ?: return
+            val id = PassthroughHealth.id(output.encoding) ?: return
+            if (id in codecs.blockedPassthrough) return
+            val now = eventTime.realtimeMs
+            underruns.addLast(now)
+            while (underruns.isNotEmpty() && now - underruns.first() > PassthroughHealth.UNDERRUN_WINDOW_MS) {
+                underruns.removeFirst()
+            }
+            if (underruns.size >= PassthroughHealth.UNDERRUN_STORM) {
+                underruns.clear()
+                if (PassthroughHealth.record(this@bindStandardPlayer, id)) {
+                    codecs.blockedPassthrough = codecs.blockedPassthrough + id
+                }
+                val visit = playbackVisit
+                handler.post {
+                    if (isCurrentStandard() && playbackVisit == visit && standardAudioTrack == output && p.playWhenReady) {
+                        recover(PlaybackException(null, null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED))
+                    }
+                }
+            }
+        }
+
+        override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+            if (!isCurrentStandard()) return
+            val active = standardAudioTrack ?: return
+            if (active.encoding == audioTrackConfig.encoding && active.sampleRate == audioTrackConfig.sampleRate &&
+                active.channelConfig == audioTrackConfig.channelConfig && active.offload == audioTrackConfig.offload) {
+                standardAudioTrack = null
+                updateSoundLabel()
+            }
+        }
+
+        override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            if (isCurrentStandard()) audioDecoder = decoderName
+        }
+
+        override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+            if (isCurrentStandard() && audioDecoder == decoderName) audioDecoder = null
+        }
+
+        override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
+            if (!isCurrentStandard()) return
+            bandwidth = bitrateEstimate
+            if (totalLoadTimeMs > 0) loadSpeed = totalBytesLoaded * 8_000 / totalLoadTimeMs
+        }
+
+        override fun onLoadError(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+            error: java.io.IOException,
+            wasCanceled: Boolean,
+        ) {
+            val type = mediaLoadData.dataType
+            if (isCurrentStandard() &&
+                (type == C.DATA_TYPE_MEDIA || type == C.DATA_TYPE_MANIFEST)) streamLoadErrors++
+        }
+
+        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+            if (isCurrentStandard()) dropped += droppedFrames
+        }
+
+        override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
+            if (!isCurrentStandard()) return
+            // Volume boost is tied to the sound session; follow it to the new one.
+            loudness?.let { runCatching { it.release() } }
+            loudness = null
+            if (boostLevel > 0) setBoost(boostLevel)
+        }
+
+        override fun onAudioInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
+            val visit=playbackVisit
+            handler.post {if(isCurrentStandard() && playbackVisit==visit)applyPictureEnhancement()}
+        }
+    })
+
 }

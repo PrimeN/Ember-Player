@@ -10,12 +10,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -32,12 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,7 +45,7 @@ import coil.compose.AsyncImage
  * Settings > Player > Player interface: Streaming. A layout in the style of streaming-service TV
  * players: plain transport icons top left (the focused one is named underneath), title and episode
  * top right, the title's logo on the left, then play, times and a thin progress bar, with the
- * Sound and Subtitles drop-ups and the menus underneath. Ember's accent colours the bar.
+ * Sound and Subtitles selectors and the menus underneath. Ember's accent colours the bar.
  * Every action is the same one the other layouts use.
  */
 @Composable
@@ -114,8 +107,7 @@ internal fun StreamingControls(s: ControlsState, a: ControlsActions) {
                     Box(Modifier.weight(1f)) { SeekBar(s, a) }
                     Text(if (s.duration > 0) time(s.duration) else "", style=androidx.tv.material3.MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings="tnum"), color = Color.White)
                 }
-                // Sound and Subtitles are drop-ups: OK opens a short list above the button, and picking an
-                // entry applies it straight away. Back closes the list and returns to its button.
+                // The shared corner sheet returns focus to the track selector when it closes.
                 val soundButton = remember { FocusRequester() }
                 val subtitleButton = remember { FocusRequester() }
                 var lastSheet by remember { mutableStateOf<String?>(null) }
@@ -128,17 +120,14 @@ internal fun StreamingControls(s: ControlsState, a: ControlsActions) {
                     verticalAlignment = Alignment.CenterVertically) {
                     if (s.audioTracks.isNotEmpty()) {
                         val current = s.audioTracks.firstOrNull { it.second }?.first ?: uiResources.getString(R.string.ui_default)
-                        DropUp(uiResources.getString(R.string.ui_sound), current, s.sheet == SOUND, soundButton, onToggle = { s.sheet = if (s.sheet == SOUND) null else SOUND },
-                            options = s.audioTracks, onPick = { i -> s.sheet = null; if (!s.audioTracks[i].second) a.pickAudio(i) },
-                            onClose = { s.sheet = null })
+                        StreamingChip(uiResources.getString(R.string.ui_label_colon_value,uiResources.getString(R.string.ui_sound),current),
+                            modifier=Modifier.focusRequester(soundButton),arrow="▾") {s.sheet=SOUND}
                     }
                     if (s.subtitleOptions.isNotEmpty()) {
-                        val on = s.subtitleOptions.indexOfFirst { it.second }
-                        val current = if (on <= 0) uiResources.getString(R.string.ui_off) else s.subtitleOptions[on].first
-                        val options = s.subtitleOptions.mapIndexed { i, t -> (if (i == 0) uiResources.getString(R.string.ui_off) else t.first) to t.second }
-                        DropUp(uiResources.getString(R.string.ui_subtitles), current, s.sheet == SUBTITLES, subtitleButton, onToggle = { s.sheet = if (s.sheet == SUBTITLES) null else SUBTITLES },
-                            options = options, onPick = { i -> s.sheet = null; if (!s.subtitleOptions[i].second) a.pickSubtitle(i) },
-                            onClose = { s.sheet = null }, more = uiResources.getString(R.string.ui_subtitle_settings) to { s.sheet = null; a.openMenu("options", "subtitles") })
+                        val on=s.subtitleOptions.indexOfFirst {it.second}
+                        val current=if(on<=0)uiResources.getString(R.string.ui_off) else s.subtitleOptions[on].first
+                        StreamingChip(uiResources.getString(R.string.ui_label_colon_value,uiResources.getString(R.string.ui_subtitles),current),
+                            modifier=Modifier.focusRequester(subtitleButton),arrow="▾") {s.sheet=SUBTITLES}
                     }
                     if (s.fileQueueLabel != null) StreamingSquare(Icons.AutoMirrored.Outlined.FormatListBulleted, uiResources.getString(R.string.ui_queue), a.queue)
                     if (d != null) StreamingSquare(Icons.Outlined.Info, uiResources.getString(R.string.ui_details)) { s.sheet = if (s.sheet == "info") null else "info" }
@@ -153,71 +142,6 @@ internal fun StreamingControls(s: ControlsState, a: ControlsActions) {
 private const val SCALE = .75f
 private const val SOUND = SOUND_SHEET
 private const val SUBTITLES = SUBTITLE_SHEET
-
-/**
- * "Sound: English ▴": OK opens the choices in a list that rises above the button without moving
- * anything else. The current choice is ticked and focused; Left and Right stay inside the list and
- * Down from the last entry closes it.
- */
-@Composable
-private fun DropUp(name: String, current: String, open: Boolean, button: FocusRequester, onToggle: () -> Unit,
-    options: List<Pair<String, Boolean>>, onPick: (Int) -> Unit, onClose: () -> Unit, more: Pair<String, () -> Unit>? = null) {
-    val uiResources=androidx.compose.ui.platform.LocalResources.current
-    Box {
-        StreamingChip(uiResources.getString(R.string.ui_label_colon_value ,name,current), arrow = if (open) "▾" else "▴", modifier = Modifier.focusRequester(button), onClick = onToggle)
-        if (open) {
-            val count = options.size + if (more != null) 1 else 0
-            val selected = options.indexOfFirst { it.second }.coerceAtLeast(0)
-            val first = remember { FocusRequester() }
-            var focusedRow by remember { mutableIntStateOf(selected) }
-            val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (selected - 2).coerceAtLeast(0))
-            LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-            val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.roundToPx() }
-            val maxW = with(androidx.compose.ui.platform.LocalDensity.current) { 460.dp.roundToPx() }
-            val maxH = with(androidx.compose.ui.platform.LocalDensity.current) { 420.dp.roundToPx() }
-            Box(Modifier.align(Alignment.TopStart)
-                .layout { m, _ ->
-                    // Zero size in the row: the list is drawn above the button and does not push anything.
-                    val p = m.measure(androidx.compose.ui.unit.Constraints(maxWidth = maxW, maxHeight = maxH))
-                    layout(0, 0) { p.place(0, -p.height - gap) }
-                }
-                .onPreviewKeyEvent { e ->
-                    if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (e.key) {
-                        androidx.compose.ui.input.key.Key.DirectionLeft, androidx.compose.ui.input.key.Key.DirectionRight -> true
-                        androidx.compose.ui.input.key.Key.DirectionUp -> focusedRow == 0
-                        androidx.compose.ui.input.key.Key.DirectionDown -> if (focusedRow == count - 1) { onClose(); true } else false
-                        else -> false
-                    }
-                }
-                .widthIn(min = 220.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF2181818)).padding(vertical = 8.dp)) {
-                androidx.compose.foundation.lazy.LazyColumn(state = list) {
-                    itemsIndexed(options, key = { i, t -> "$i:${t.first}" }) { i, (label, on) ->
-                        DropRow(label, on, { if (it) focusedRow = i }, if (i == selected) Modifier.focusRequester(first) else Modifier) { onPick(i) }
-                    }
-                    if (more != null) item("more") {
-                        DropRow(more.first, false, { if (it) focusedRow = options.size }, dim = true, onClick = more.second)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DropRow(text: String, selected: Boolean, onFocus: (Boolean) -> Unit, modifier: Modifier = Modifier, dim: Boolean = false, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Focusable(onClick = onClick, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp).onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) },
-        radius = TvTokens.Shape.Tight, container = Color.Transparent, focusedContainer = Color.White, focusedContent = Color.Black, outline = false, focusedScale = TvTokens.Focus.None) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(18.dp)) {
-                if (selected) Image(Icons.Outlined.Check, null, colorFilter = ColorFilter.tint(if (focused) Color.Black else Color.White), modifier = Modifier.fillMaxSize())
-            }
-            Text(text, style=androidx.tv.material3.MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (focused) Color.Black else Color.White.copy(alpha = if (dim) .7f else 1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
 
 /** A plain icon: no circle until focused, then a soft white disc behind it. */
 @Composable

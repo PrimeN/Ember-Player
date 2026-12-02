@@ -24,15 +24,15 @@ import app.ember.tv.ui.TvTokens
 @Composable
 internal fun TvLibraryHeading(title: String, tools: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayerBrandMark(36.dp)
+        PlayerBrandMark(28.dp)
         Text(
             title,
             Modifier.weight(1f).semantics { heading() },
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -58,7 +58,7 @@ internal fun LibraryToolbarAction(
     Box {
         Focusable(
             onClick,
-            modifier.size(48.dp).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
+            modifier.size(40.dp).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
             enabled = enabled,
             radius = TvTokens.Shape.Pill,
             container = scheme.surfaceVariant,
@@ -69,7 +69,7 @@ internal fun LibraryToolbarAction(
             focusedScale = 1f,
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(22.dp))
+                Icon(icon, null, Modifier.size(18.dp))
             }
         }
         ToolbarHint(label, focused)

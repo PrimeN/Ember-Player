@@ -25,19 +25,21 @@ import app.ember.tv.data.ColorThemes
 @Composable
 internal fun PlayerPalettePicker(value:Int,pick:(Int)->Unit) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
+    val selectedId=ColorThemes.normalize(value)
 
     Text(uiResources.getString(R.string.ui_colors),style=MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        listOf(0,ColorThemes.SHADOW_EMBER,ColorThemes.MODERN_EMBER,ColorThemes.CINEMA_RED).forEach {id->
+        Accents.indices.filter(ColorThemes::offered).forEach {id->
+            val chosen=selectedId==id
             val name=uiResources.getString(Accents[id].first)
             val color=emberColorScheme(id,day=!LocalNight.current,oled=false).primary
-            Focusable({pick(id)},Modifier.widthIn(min=148.dp,max=220.dp).semantics {selected=value==id},
-                container=if(value==id)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            Focusable({pick(id)},Modifier.widthIn(min=148.dp,max=220.dp).semantics {selected=chosen},
+                container=if(chosen)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                 focusedContainer=MaterialTheme.colorScheme.primary,focusedContent=MaterialTheme.colorScheme.onPrimary,outline=false,focusedScale=1.02f) {
                 Row(Modifier.heightIn(min=56.dp).padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(24.dp).background(color,CircleShape).testTag("paletteSwatch_$id"))
                     Text(name,Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if(value==id)Icon(Icons.Outlined.Check,uiResources.getString(R.string.ui_selected),Modifier.size(18.dp))
+                    if(chosen)Icon(Icons.Outlined.Check,uiResources.getString(R.string.ui_selected),Modifier.size(18.dp))
                 }
             }
         }

@@ -44,6 +44,11 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
         }}}
         return mapAddress(base+url.encodedPath+(url.encodedQuery?.let {"?$it"}?:""))
     }
+    fun exposePreview(value: String, name: String, bound: (RemoteMedia) -> RemoteMedia): String {
+        check(!closed)
+        require(StreamSeekThumbs.supported(value))
+        return relay.register(bound(resource(value.toHttpUrl(), allowManifest = false)), name)
+    }
     private fun request(initial:HttpUrl,head:Boolean=false,range:String?=null):Response {
         var url=initial
         repeat(6) {
@@ -105,11 +110,14 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
         }
         return RemoteHttpResponse(if(range==null)200 else 206,count,media.mime,if(range==null)null else "bytes ${bytes.start}-${bytes.end}/${media.length}",true,stream)
     }
-    private fun resource(url:HttpUrl):RemoteMedia=object:RemoteHttpMedia {
+    private fun resource(url:HttpUrl,allowManifest:Boolean=true):RemoteMedia=object:RemoteHttpMedia {
         override fun response(range:String?,head:Boolean):RemoteHttpResponse {
             check(!closed)
             val declaredMime = declaredManifests[url]
-            if (declaredMime != null || isManifest(url)) return manifestResponse(manifest(url, declaredMime = declaredMime),range,head)
+            if (declaredMime != null || isManifest(url)) {
+                check(allowManifest) {"A progressive file is required for preview."}
+                return manifestResponse(manifest(url, declaredMime = declaredMime),range,head)
+            }
             val cached=synchronized(metadata){metadata[url.toString()]}
             if(head&&range==null&&cached!=null)return RemoteHttpResponse(200,cached.length,cached.mime,acceptsRanges=cached.acceptsRanges)
             var response=request(url,head,range)
@@ -121,6 +129,10 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
             }
             val type=response.header("Content-Type").orEmpty()
             if(isManifest(response.request.url,type)) {
+                if (!allowManifest) {
+                    response.close()
+                    error("A progressive file is required for preview.")
+                }
                 val final=response.request.url
                 val fetched=if(response.request.method=="GET"&&response.code==200)response else {response.close();null}
                 return manifestResponse(manifest(final,fetched),range,head)

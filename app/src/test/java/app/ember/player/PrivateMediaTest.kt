@@ -202,6 +202,37 @@ class PrivateMediaTest {
         assertFalse(session.unlock(token));assertFalse(session.unlocked.value)
         assertTrue(session.unlock(session.token()));assertTrue(session.unlocked.value)
     }
+    @Test fun lockingDuringAStorageWriteDoesNotBlockOrLeaveANewPinBehind() {
+        val writing=java.util.concurrent.CountDownLatch(1)
+        val finishWrite=java.util.concurrent.CountDownLatch(1)
+        val firstWrite=java.util.concurrent.atomic.AtomicBoolean(true)
+        val vault=SecretVault(context.getSharedPreferences(SecretVault.FILE,Context.MODE_PRIVATE),object:SecretCipher {
+            override fun encrypt(name:String,value:ByteArray):ByteArray {
+                if(firstWrite.getAndSet(false)){
+                    writing.countDown()
+                    check(finishWrite.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                }
+                return value.copyOf()
+            }
+            override fun decrypt(name:String,blob:ByteArray)=blob.copyOf()
+        })
+        TokenStore::class.java.getDeclaredField("instance").apply {isAccessible=true;set(null,vault)}
+        val worker=java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val setup=worker.submit<Result<Boolean>> {runCatching {PrivateMedia.configure("123456")}}
+            assertTrue(writing.await(5,java.util.concurrent.TimeUnit.SECONDS))
+            worker.submit {PrivateMedia.lock()}.get(2,java.util.concurrent.TimeUnit.SECONDS)
+            finishWrite.countDown()
+            assertTrue(setup.get(5,java.util.concurrent.TimeUnit.SECONDS).exceptionOrNull() is PrivateSessionClosed)
+            PrivateMedia.reload(context)
+            assertFalse(PrivateMedia.enabled)
+            assertFalse(PrivateMedia.unlocked.value)
+            assertTrue(PrivateMedia.configure("654321"))
+        } finally {
+            finishWrite.countDown()
+            worker.shutdownNow()
+        }
+    }
     @Test fun oldPrivacySettingsDefaultSafelyAndRemovingProtectionRequiresUnlock() {
         PrivateMedia.configure("123456");PrivateMedia.lock()
         try {PrivateMedia.removeProtection("123456");fail("Expected PIN gate")}catch(_:IllegalStateException){}

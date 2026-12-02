@@ -121,11 +121,32 @@ internal fun PlayerActivity.findNearbySubtitles() {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerActivity.pickSubtitleFolder() {
+    actionDialog?.dismiss()
+    val host = androidx.compose.ui.platform.ComposeView(this)
+    val dialog = PlayerActionDialog(host, currentFocus, {})
+    actionDialog = dialog
+    addContentView(host, android.widget.FrameLayout.LayoutParams(1, 1))
+    host.setContent {
+        app.ember.player.PlayerTheme(prefs) {
+            LocalFolderPicker(this, dialog::dismiss, { uri ->
+                dialog.dismiss()
+                saveSubtitleFolder(uri)
+            }, useSystemPicker = {
+                dialog.dismiss()
+                pickExternalSubtitleFolder()
+            }, includePrivate = privatePlayback, target = { dialog.target = it })
+        }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun PlayerActivity.pickExternalSubtitleFolder() {
     if(privatePlayback)app.ember.player.PrivateMedia.beginPicker()
     pickerWasPlaying=player?.playWhenReady==true;pickingSidecar=true;player?.pause()
     try {subtitleFolderPicker.launch(null)}
     catch(_:android.content.ActivityNotFoundException){
         pickingSidecar=false;player?.playWhenReady=pickerWasPlaying
+        if (privatePlayback) app.ember.player.PrivateMedia.endPicker()
         Toast.makeText(this,resources.getString(R.string.ui_no_folder_picker_is_installed_on_this_device),Toast.LENGTH_LONG).show()
     }
 }
@@ -137,7 +158,7 @@ internal fun PlayerActivity.saveSubtitleFolder(uri:Uri) {
     nearbySubtitleJob=lifecycleScope.launch {
         try {
             withContext(Dispatchers.IO){
-                applicationContext.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (!LocalMediaFolders.owns(uri)) applicationContext.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 check(NearbySubtitles.folders(applicationContext,profile).add(DeviceFolder(uri.toString(),DeviceFiles.name(applicationContext,DeviceFiles.root(uri)))))
             }
             if(visit==playbackVisit)findNearbySubtitles()

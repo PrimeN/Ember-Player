@@ -61,3 +61,11 @@ Format support depends on the core, device decoders, audio output and display. H
 
 
 [Build from source](building.md) · [Privacy](privacy.md) · [Back to Ember Player](../README.md)
+
+
+## App updates
+
+In GitHub builds, go to **Settings → About → Updates** to check for a newer
+stable release, read its release notes, and start the download. Android asks
+before installing the verified update. You can turn off the daily automatic
+check on the same screen. Google Play builds update through Play.

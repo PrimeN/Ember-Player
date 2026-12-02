@@ -3,7 +3,9 @@ package app.ember.player.storage
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.security.InvalidAlgorithmParameterException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -16,21 +18,40 @@ internal interface SecretCipher {
 }
 
 /**
- * AES-256-GCM with a non-exportable key in the Android Keystore (available since Android 6, so
- * every supported Android 10+ device has it). Each value gets a fresh Keystore-chosen 12-byte IV.
+ * AES-GCM with a non-exportable key in the Android Keystore. Each value gets a fresh 12-byte IV.
+ * New keys prefer 256 bits and can use 128 bits on devices whose Keystore rejects that size.
  * Layout: version (1) + IV (12) + ciphertext and 16-byte tag.
  */
 internal class KeystoreSecretCipher(private val alias: String = "ember_tokens_v2") : SecretCipher {
     private val key: SecretKey by lazy {
         val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build())
-            generateKey()
+        val saved = store.getKey(alias, null)
+        if (saved != null || store.containsAlias(alias)) {
+            checkNotNull(saved as? SecretKey) { "Saved encryption key is unavailable." }
+        } else {
+            try {
+                generate(256)
+            } catch (failure: InvalidAlgorithmParameterException) {
+                retryNewKey(store, failure)
+            } catch (failure: ProviderException) {
+                retryNewKey(store, failure)
+            }
         }
+    }
+
+    private fun retryNewKey(store: KeyStore, failure: Exception): SecretKey {
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        if (store.containsAlias(alias)) throw failure
+        return generate(128)
+    }
+
+    private fun generate(bits: Int): SecretKey = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
+        init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(bits)
+            .build())
+        generateKey()
     }
 
     override fun encrypt(name: String, value: ByteArray): ByteArray {

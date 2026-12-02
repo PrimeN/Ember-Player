@@ -36,7 +36,7 @@ class PlayerPaletteUiTest {
         for(mode in listOf("night","day")) {
             compose.runOnIdle {prefs.theme=mode}
             compose.waitForIdle()
-            for((id,label) in listOf(0 to "Ember",1 to "Charcoal",5 to "Android TV",6 to "Red")) {
+            for((id,label) in listOf(0 to "Ember",1 to "Charcoal",3 to "Green",4 to "Rose",5 to "Android TV",6 to "Red")) {
                 // Compare resting colors without a touch indication covering the swatch.
                 val image=compose.onNodeWithTag("paletteSwatch_$id",useUnmergedTree=true).captureToImage().asAndroidBitmap()
                 val shown=image.getPixel(image.width/2,image.height/2)
@@ -51,5 +51,6 @@ class PlayerPaletteUiTest {
         }
         compose.onNodeWithText("Modern Ember").assertDoesNotExist()
         compose.onNodeWithText("Cinema Red").assertDoesNotExist()
+        compose.onNodeWithText("Blue").assertDoesNotExist()
     }
 }

@@ -1,6 +1,7 @@
 package app.ember.player
 
 import android.app.Application
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -17,6 +18,22 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35,36],application=Application::class,qualifiers="w960dp-h540dp-land-mdpi")
 class PlayerSettingsUiTest {
     @get:Rule val compose=createAndroidComposeRule<PlayerSettingsActivity>()
+    @Test @Config(qualifiers="w960dp-h540dp-land-television-mdpi")
+    fun televisionKeepsItsCategoryRailAndOpensSearchResultsInTheSettingsPane() {
+        val rail=hasAnyAncestor(hasTestTag("settingsCategories"))
+        val pane=hasAnyAncestor(hasTestTag("settingsContent"))
+        compose.onNode(hasText("Playback") and rail).assertIsFocused()
+        compose.onNode(hasText("Controls · Ember") and pane).assertIsDisplayed()
+        compose.onNode(hasText("Search") and rail).performSemanticsAction(SemanticsActions.OnClick){it()}
+        compose.onRoot().performKeyInput { keyDown(Key.DirectionCenter); keyUp(Key.DirectionCenter) }
+        compose.onNode(hasSetTextAction() and pane).performTextInput("PIN")
+        compose.onNode(hasText("Private media") and pane).performSemanticsAction(SemanticsActions.OnClick){it()}
+        compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Create PIN") and hasClickAction())
+        compose.onNode(hasText("Create PIN") and pane).assertIsDisplayed()
+        compose.onNode(hasText("Private media") and rail).assertExists()
+        compose.activityRule.scenario.onActivity {it.onBackPressedDispatcher.onBackPressed()}
+        compose.onNode(hasText("Private media") and pane).assertIsDisplayed()
+    }
     private fun category(label:String){compose.onNodeWithTag("settingsCategories").performScrollToNode(hasText(label));compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.OnClick){it()}}
     @Test fun aboutLinksToThePublicPrivacyPolicy() {
         category("About")

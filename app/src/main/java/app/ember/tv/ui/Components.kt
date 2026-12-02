@@ -143,9 +143,14 @@ fun Chip(label: String, selected: Boolean = false, modifier: Modifier = Modifier
         return
     }
     // Selection uses a persistent accent fill; focus uses the brighter navigation pill.
+    val settings = app.ember.player.LocalTvSettingsTitle.current != null
+    val height = if (settings) Modifier else Modifier.sizeIn(minHeight=48.dp)
+    val labelStyle = MaterialTheme.typography.labelLarge.let {
+        if (settings) it.copy(fontSize=TvTokens.Type.Label.sp, lineHeight=18.sp) else it
+    }
     Focusable(
         onClick = onClick,
-        modifier = modifier.sizeIn(minHeight=48.dp).semantics { this.selected = selected },
+        modifier = modifier.then(height).semantics { this.selected = selected },
         radius = if(isEmberX)EmberXLayout.Radius else TvTokens.Shape.Pill,
         container = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .38f) else Wash,
         focusedContainer = PillColor,
@@ -153,9 +158,9 @@ fun Chip(label: String, selected: Boolean = false, modifier: Modifier = Modifier
         outline = false,
         focusedScale = TvTokens.Focus.Control,
     ) {
-        Row((if(centered)Modifier.fillMaxWidth() else Modifier).sizeIn(minHeight=48.dp).padding(horizontal=18.dp,vertical=8.dp),
+        Row((if(centered)Modifier.fillMaxWidth() else Modifier).then(height).padding(horizontal=if (settings) 12.dp else 18.dp,vertical=if (settings) 5.dp else 8.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=if(centered)Arrangement.Center else Arrangement.Start) {
-            Text(label,modifier=Modifier.weight(1f,fill=false),style=MaterialTheme.typography.labelLarge,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,
+            Text(label,modifier=Modifier.weight(1f,fill=false),style=labelStyle,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,
                 maxLines=maxLines,softWrap=maxLines>1,overflow=TextOverflow.Ellipsis,
                 textAlign=if(centered)androidx.compose.ui.text.style.TextAlign.Center else null)
             if(dropdown){androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp));MaterialGlyph(androidx.compose.material.icons.Icons.Outlined.ExpandMore,androidx.tv.material3.LocalContentColor.current,20.dp)}
@@ -200,10 +205,15 @@ fun SwitchChip(label: String, on: Boolean, modifier: Modifier = Modifier, locked
     var focused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
     val shownOn = on && !locked
+    val settings = app.ember.player.LocalTvSettingsTitle.current != null
+    val height = if (settings) Modifier else Modifier.sizeIn(minHeight=48.dp)
+    val labelStyle = MaterialTheme.typography.labelLarge.let {
+        if (settings) it.copy(fontSize=TvTokens.Type.Label.sp, lineHeight=18.sp) else it
+    }
     Focusable(
         onClick = onClick,
         role = Role.Switch,
-        modifier = modifier.sizeIn(minHeight=48.dp).semantics {
+        modifier = modifier.then(height).semantics {
             role = Role.Switch
             toggleableState = if (shownOn) ToggleableState.On else ToggleableState.Off
             stateDescription = if (locked) uiResources.getString(R.string.ui_off_not_available) else if (on) uiResources.getString(R.string.ui_on) else uiResources.getString(R.string.ui_off)
@@ -216,11 +226,12 @@ fun SwitchChip(label: String, on: Boolean, modifier: Modifier = Modifier, locked
         focusedScale = TvTokens.Focus.Control,
     ) {
         Row(
-            Modifier.sizeIn(minHeight=48.dp).padding(start = if (label.isEmpty()) 10.dp else 18.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+            height.padding(start = if (label.isEmpty()) 10.dp else if (settings) 12.dp else 18.dp, end = 10.dp,
+                top = if (settings) 4.dp else 7.dp, bottom = if (settings) 4.dp else 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (label.isNotEmpty()) Text(label, modifier=Modifier.weight(1f,fill=false), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow=TextOverflow.Ellipsis)
+            if (label.isNotEmpty()) Text(label, modifier=Modifier.weight(1f,fill=false), style = labelStyle, fontWeight = FontWeight.Medium, maxLines = 2, overflow=TextOverflow.Ellipsis)
             // On: accent track (darker on the white focused pill); off: grey track.
             val track = when {
                 shownOn && focused -> lerp(accent, Color.Black, 0.25f)

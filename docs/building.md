@@ -53,7 +53,7 @@ Download preparation verifies signed builds against that identity before distrib
 
 ```sh
 ./gradlew bundleRelease
-./gradlew assembleRelease -PsplitApks=true
+./gradlew assembleRelease -PsplitApks=true -PgithubUpdater=true
 python3 scripts/prepare-release.py --require-signed
 ```
 
@@ -62,14 +62,18 @@ support building both in one invocation.
 
 With the signing variables above, this prepares four verified packages in `dist/`:
 
-- `ember-player-1.0.0.apk`: universal ARM64 and ARM32 APK.
-- `ember-player-1.0.0-arm64-v8a.apk`: ARM64 only.
-- `ember-player-1.0.0-armeabi-v7a.apk`: ARM32 only.
-- `ember-player-1.0.0.aab`: Android App Bundle for Google Play.
+- `ember-player-1.0.1.apk`: universal ARM64 and ARM32 APK.
+- `ember-player-1.0.1-arm64-v8a.apk`: ARM64 only.
+- `ember-player-1.0.1-armeabi-v7a.apk`: ARM32 only.
+- `ember-player-1.0.1.aab`: Android App Bundle for Google Play.
 
 All share version code 1000 and the release signing identity. ABI APKs are for
 GitHub downloads; Google Play receives the bundle and delivers the appropriate
 architecture itself. Without `-PsplitApks=true`, APK builds remain universal.
+Build the Play bundle in a separate Gradle invocation without `-PgithubUpdater=true`.
+GitHub APKs use that property to include the in-app updater and Android's package
+installation permission. The Play bundle uses Play's update mechanism.
+
 An AAB cannot be installed directly. See [Google Play preparation](google-play.md)
 for the Console declarations and privacy-policy link.
 
@@ -106,7 +110,7 @@ Ordinary pushes do not publish releases. To publish a requested version:
 1. Set `versionName` and a larger `versionCode`, and add a matching section to
    `CHANGELOG.md`.
 2. Merge to `main` and wait for its **Android player** workflow to pass.
-3. Push a tag matching the version, such as `v1.0.0`, or run **Publish requested
+3. Push a tag matching the version, such as `v1.0.1`, or run **Publish requested
    player release** manually with that tag name.
 4. Review and approve the **release-signing** Environment deployment.
 

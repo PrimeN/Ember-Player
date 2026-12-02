@@ -1,6 +1,7 @@
 package app.ember.tv.player
 
 import android.media.MediaMetadataRetriever
+import android.graphics.Bitmap
 import android.net.Uri
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -15,6 +16,22 @@ import org.robolectric.shadows.util.DataSource
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35],application=android.app.Application::class)
 class DevicePreviewTest {
+    @Test fun previewsPreferAVideoFrameAfterTheOpeningAndRetryAnEmptyResult()=runBlocking {
+        DeviceThumbnails.clear()
+        val context=RuntimeEnvironment.getApplication()
+        val uri=Uri.parse("content://videos/preview.mkv")
+        val source=DataSource.toDataSource(context,uri)
+        val file=DeviceFile(uri,uri,"Preview.mkv","video/x-matroska",100,1,0)
+        ShadowMediaMetadataRetriever.addMetadata(source,MediaMetadataRetriever.METADATA_KEY_DURATION,"100000")
+        assertEquals(100_000L,DeviceThumbnails.preview(context,file,320).duration)
+        assertNull(DeviceThumbnails.preview(context,file,320).bitmap)
+        // The retriever returns a bitmap copy and can return smaller dimensions than requested.
+        val start=Bitmap.createBitmap(160,90,Bitmap.Config.ARGB_8888)
+        val later=Bitmap.createBitmap(320,180,Bitmap.Config.ARGB_8888)
+        ShadowMediaMetadataRetriever.addScaledFrame(source,0,320,180,start)
+        ShadowMediaMetadataRetriever.addScaledFrame(source,10_000_000,320,180,later)
+        assertEquals(320,DeviceThumbnails.preview(context,file,320).bitmap?.width)
+    }
     @Test fun durationsAreCachedInMemoryAndClearedWithPrivateArtwork()=runBlocking {
         DeviceThumbnails.clear()
         val context=RuntimeEnvironment.getApplication();val uri=Uri.parse("content://videos/preview.mp3")

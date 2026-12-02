@@ -91,7 +91,11 @@ internal object NearbySubtitles {
         media.directory?.let {runCatching {Uri.parse(it)}.getOrNull()}?.let(directories::add)
         val video=runCatching {Uri.parse(media.uri)}.getOrNull()
         if(video?.scheme=="content") {
-            val id=runCatching {DocumentsContract.getDocumentId(video)}.getOrNull()
+            val id = runCatching { DocumentsContract.getDocumentId(video) }.getOrNull()
+            if (id != null && LocalMediaFolders.owns(video)) {
+                val parentId = id.substringBefore(':') + ":" + id.substringAfter(':').substringBeforeLast('/', "")
+                directories += DeviceFiles.root(LocalMediaFolders.tree(context, parentId))
+            }
             val parent=id?.let {if('/' in it)it.substringBeforeLast('/') else if(':' in it)it.substringBefore(':')+":" else null}
             if(parent!=null)DeviceFolders(context).read().forEach {folder->
                 val tree=Uri.parse(folder.uri)

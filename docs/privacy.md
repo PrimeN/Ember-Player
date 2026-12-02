@@ -63,3 +63,9 @@ This public policy is available at
 https://github.com/PrimeN/Ember-Player/blob/main/docs/privacy.md.
 For questions, use the repository's issue tracker without including private
 filenames, passwords or media addresses.
+
+
+GitHub-distributed APKs can check the public Ember Player release feed once a day
+when you open the library. The updater contacts GitHub and sends the current app
+version in its user-agent. It sends no media, account credentials, or playback
+history. You can disable automatic checks under Settings → About → Updates.

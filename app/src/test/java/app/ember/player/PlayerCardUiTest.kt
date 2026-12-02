@@ -2,6 +2,8 @@ package app.ember.player
 
 import android.app.Application
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,5 +45,43 @@ class PlayerCardUiTest {
         compose.onNodeWithText("Unwatched file").assertExists()
         compose.onAllNodesWithText("0:00",substring=true).assertCountEquals(0)
         assertFalse(entry.continuing)
+    }
+    @Test @Config(qualifiers="w960dp-h540dp-land-television-mdpi")
+    fun postersHaveLauncherRatioAndSeparateSavedWatchedAndProgressMarks() {
+        val movie=QueueMedia("content://media/video","Movie")
+        compose.setContent {PlayerTheme(Prefs(LocalContext.current)) {
+            Row {
+                PlayerMediaCard(PlayerLibraryMedia(movie,90_000,300_000),Modifier.width(120.dp),0,portrait=true){}
+                PlayerMediaCard(PlayerLibraryMedia(movie.copy(title="Finished"),300_000,300_000),
+                    Modifier.width(120.dp),0,portrait=true,saved=true){}
+            }
+        }}
+        val posters=compose.onAllNodesWithTag("library-poster",useUnmergedTree=true).fetchSemanticsNodes()
+        assertEquals(2,posters.size)
+        posters.forEach { assertEquals(1.5f,it.boundsInRoot.height/it.boundsInRoot.width,.01f) }
+        compose.onNodeWithContentDescription("Saved to a playlist",useUnmergedTree=true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Watched",useUnmergedTree=true).assertIsDisplayed()
+        val progress=compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),useUnmergedTree=true)
+        assertEquals(.3f,progress.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current,.001f)
+        assertEquals(5,progress.fetchSemanticsNode().size.height)
+    }
+    @Test @Config(qualifiers="w640dp-h360dp-land-television-mdpi")
+    fun compactTvShelfShowsSixFullPostersAndAQuarterOfTheSeventh() {
+        val entries = (1..10).map { number ->
+            PlayerLibraryMedia(QueueMedia("content://test/movie/$number", "Movie $number"))
+        }
+        compose.setContent {
+            PlayerTheme(Prefs(LocalContext.current)) {
+                androidx.compose.foundation.layout.Box(Modifier.width(600.dp)) {
+                    val width = with(LocalDensity.current) { tvPosterWidth(600.dp, playerLibraryColumns(600f, true)) }
+                    LibraryShelf("Your videos", entries, width, TvPosterGap, true, 0, emptySet(), {}, {})
+                }
+            }
+        }
+        val visible = compose.onAllNodesWithTag("library-poster", useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.boundsInRoot.width }.filter { it > 0 }
+        assertEquals(7, visible.size)
+        visible.take(6).forEach { assertEquals(visible.first(), it, 1f) }
+        assertTrue("Visible portion of the seventh poster: ${visible.last()}", visible.last() >= visible.first() * .25f)
     }
 }

@@ -33,11 +33,15 @@ internal fun playbackListener(listener: Player.Listener, player: () -> Player): 
 
 /** One public player identity. Backend changes retain controls, position and reporting owners. */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer,private val config:()->PlaybackConfig,
+internal class PlaybackEngine(private val context:Context,initialStandard:ExoPlayer,private val config:()->PlaybackConfig,
     private val compatibilityFactory:((EngineSource,Long,TrackSelectionParameters)->Player)?=null,
     private val recoveryAllowed:()->Boolean={true},
     private val recovery: DecoderRecovery = DecoderRecovery(),
     private val changed:(Boolean)->Unit) {
+    var standard: ExoPlayer = initialStandard
+        private set
+    val isStandardActive get() = active === standard
+
     internal var selectionReason=if(config().engine=="auto")app.ember.tv.R.string.ui_core_default else app.ember.tv.R.string.ui_core_manual;private set
     private var active:Player=standard
     private val listeners=linkedMapOf<Player.Listener,Player.Listener>()
@@ -226,6 +230,34 @@ internal class PlaybackEngine(private val context:Context,val standard:ExoPlayer
         standard.playWhenReady = wanted
         standard.prepare()
         changed(false)
+    }
+
+    /** A Media3 video effects graph survives stop and prepare, so discard its renderer. */
+    fun replaceStandard(replacement: ExoPlayer) {
+        val previous = standard
+        val standardWasActive = active === previous
+        replacement.trackSelectionParameters = previous.trackSelectionParameters
+        replacement.playbackParameters = previous.playbackParameters
+        replacement.volume = previous.volume
+        replacement.repeatMode = previous.repeatMode
+        replacement.shuffleModeEnabled = previous.shuffleModeEnabled
+        replacement.setSeekParameters(previous.seekParameters)
+        replacement.playWhenReady = previous.playWhenReady
+        cancelTrackRestore()
+        if (standardWasActive) {
+            navigation.cancel()
+            clearQualityWindow()
+            previous.removeListener(stabilityListener)
+            listeners.values.forEach(previous::removeListener)
+        }
+        previous.release()
+        standard = replacement
+        if (standardWasActive) {
+            active = replacement
+            replacement.addListener(stabilityListener)
+            listeners.values.forEach(replacement::addListener)
+            attachSurface(replacement)
+        }
     }
 
     private fun returnToStandard() {
