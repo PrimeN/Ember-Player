@@ -84,7 +84,7 @@ def notes_for_version(text, version):
 
 def successful_main_build(runs, commit):
     run = next((run for run in runs if run.get('head_sha') == commit
-                and run.get('head_branch') == 'main' and run.get('event') == 'push'
+                and run.get('head_branch') == 'main' and run.get('event') in ('push', 'workflow_dispatch')
                 and run.get('status') == 'completed' and run.get('conclusion') == 'success'), None)
     if run is None:
         raise ValueError('A successful Android player build of this commit on main is required before releasing.')
@@ -96,7 +96,7 @@ def main():
     version, commit = version_and_commit(root)
     repo = os.environ['GITHUB_REPOSITORY']
     if len(sys.argv) > 1 and sys.argv[1] == 'find-build':
-        data = json.loads(gh('api', f'repos/{repo}/actions/workflows/android.yml/runs?branch=main&event=push&status=success&per_page=100'))
+        data = json.loads(gh('api', f'repos/{repo}/actions/workflows/android.yml/runs?branch=main&status=success&per_page=100'))
         run = successful_main_build(data.get('workflow_runs', []), commit)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
             outputs.write(f'run_id={run["id"]}\n')
