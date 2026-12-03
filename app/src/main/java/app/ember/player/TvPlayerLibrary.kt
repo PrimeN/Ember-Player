@@ -26,9 +26,14 @@ import app.ember.tv.ui.ToolbarHint
 import app.ember.tv.ui.TvTokens
 
 @Composable
-internal fun TvLibraryHeading(title: String, back: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit) {
+internal fun TvLibraryHeading(
+    title: String,
+    back: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    tools: @Composable RowScope.() -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier.fillMaxWidth().padding(top = TvTokens.Space.XXL.dp, bottom = TvTokens.Space.S.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

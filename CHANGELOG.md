@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Move the TV library toolbar inward so Home controls stay clear of screen edges.
+
 - Refresh saved media folders when Ember Player opens. Remove deleted files from the library and playback history, and check local files before opening playback.
 - Keep local thumbnails in a disk cache for faster browsing. Remove previews for deleted media and expire old thumbnails using the image-cache setting.
 

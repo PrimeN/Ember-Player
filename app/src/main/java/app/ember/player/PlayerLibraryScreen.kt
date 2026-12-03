@@ -163,10 +163,11 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
         Modifier.background(Brush.linearGradient(listOf(scheme.surface, scheme.background)))
     } else Modifier.background(scheme.background)
     val horizontal = when {
-        television -> 20.dp
+        television -> TvTokens.Space.XL.dp
         tablet -> 20.dp
         else -> 16.dp
     }
+    val tvToolbarInset = TvTokens.Space.Page.dp - horizontal
     Scaffold(
         modifier = Modifier.fillMaxSize().then(backgroundColor).safeDrawingPadding().padding(horizontal = horizontal),
         containerColor = Color.Transparent,
@@ -197,7 +198,7 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
                 !videos -> ({ go(PlayerLibraryDestination.VIDEOS, restoreFocus = true) })
                 filesMode -> ::home
                 else -> null
-            }, tools = tools)
+            }, modifier = Modifier.padding(horizontal = tvToolbarInset), tools = tools)
             else TouchLibraryHeading(title, tools)
             if (!television && !videos) {
                 LibraryFilesNavigation(destination, Modifier.padding(bottom = 8.dp)) {
@@ -207,7 +208,9 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
             }
             if(search) {
                 val placeholder = if (videos) R.string.ui_search_videos else R.string.ui_search_this_folder
-                PlayerSearchField(query,{query=it.take(120)},uiResources.getString(placeholder),searchFocus)
+                Box(Modifier.fillMaxWidth().padding(horizontal = if (television) tvToolbarInset else 0.dp)) {
+                    PlayerSearchField(query,{query=it.take(120)},uiResources.getString(placeholder),searchFocus)
+                }
                 LaunchedEffect(Unit){withFrameNanos {};runCatching {searchFocus.requestFocus()}}
                 Spacer(Modifier.height(8.dp))
             }
