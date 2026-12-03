@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Organize settings into illustrated topics, with less frequently used controls in Advanced functions. Split About into About, Legal and Updates pages.
+- Make the shader profile editor more compact, add an OLED true-black theme and center the library shortcuts on TV.
+
 ## [1.0.2]
 
 - Add **Beta / test builds** under **Settings → About → Updates** in GitHub APKs. Enable it to check for signed beta builds from GitHub Actions. Stable updates are selected by default.

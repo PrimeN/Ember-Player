@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -75,8 +76,20 @@ class ReleaseSettingsScreenshotsTest {
     @Test @Config(qualifiers="w960dp-h540dp-land-television-xhdpi")
     fun televisionSettings() {
         compose.onNodeWithTag("settingsCategories").assertIsDisplayed()
-        compose.onNodeWithText("Controls · Ember").assertIsDisplayed()
+        compose.onNodeWithText("Player controls").assertIsDisplayed()
         compose.onRoot().saveScreenshot("settings-tv")
+        compose.onNodeWithText("Player controls").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithText("Playback core").assertIsDisplayed()
+        compose.onRoot().saveScreenshot("settings-tv-playback")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Advanced functions").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithText("Playback tuning").assertIsDisplayed()
+        compose.onRoot().saveScreenshot("settings-tv-advanced")
+        val rail = hasAnyAncestor(hasTestTag("settingsCategories"))
+        compose.onNode(hasText("About") and rail).performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNodeWithText("Legal").assertIsDisplayed()
+        compose.onNodeWithText("Updates").assertIsDisplayed()
+        compose.onRoot().saveScreenshot("settings-tv-about")
     }
 }
 

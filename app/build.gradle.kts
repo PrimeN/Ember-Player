@@ -242,8 +242,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Reserve the preceding 99,999 codes for test builds targeting this stable version.
-        versionCode = 100200000
-        versionName = "1.0.2"
+        versionCode = 100300000
+        versionName = "1.0.3"
         if (testBuild != null) {
             val stableCode = checkNotNull(versionCode)
             require(stableCode >= 200_000 && stableCode % 100_000 == 0) {

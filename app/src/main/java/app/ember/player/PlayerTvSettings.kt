@@ -14,8 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -60,7 +62,8 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
     var category by rememberSaveable { mutableStateOf(playerSettingsCategories.first().id) }
     val initialCategory = remember { category }
     var query by rememberSaveable { mutableStateOf("") }
-    var anchor by rememberSaveable { mutableStateOf<String?>(null) }
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    var returnTopic by rememberSaveable { mutableStateOf<String?>(null) }
     var backToSearch by rememberSaveable { mutableStateOf(false) }
     var enterPane by remember { mutableStateOf(false) }
     var paneHasFocus by remember { mutableStateOf(false) }
@@ -69,26 +72,43 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
     val pane = remember { FocusRequester() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val current = playerSettingsCategories.firstOrNull { it.id == category }
-    val title = resources.getString(current?.label ?: R.string.ui_search_settings)
+    val sections = PlayerSettingsIndex.sections.filter { it.category == category }
+    val selected = sections.firstOrNull { it.id == page }
+    val title = resources.getString(selected?.title ?: if (page == AdvancedSettingsPage) R.string.player_settings_advanced
+        else current?.label ?: R.string.ui_search_settings)
+    val summary = resources.getString(selected?.summary ?: if (page == AdvancedSettingsPage) R.string.player_settings_advanced_summary
+        else current?.description ?: R.string.player_settings_search_summary)
+    val backFocus = remember { FocusRequester() }
 
     fun select(id: String) {
         if (category == id) return
         category = id
-        anchor = null
+        page = null
+        returnTopic = null
         backToSearch = false
     }
     fun back() {
         if (backToSearch) {
             select(SearchPage)
             enterPane = true
+        } else if (page != null) {
+            returnTopic = page
+            page = if (selected?.advanced == true) AdvancedSettingsPage else null
+            enterPane = true
         } else if (paneHasFocus) rail.getValue(category).requestFocus()
         else close()
+    }
+    fun open(id: String) {
+        page = id
+        returnTopic = null
+        enterPane = true
     }
     BackHandler { back() }
 
     CompositionLocalProvider(LocalSlate provides true) {
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().background(
-            Brush.horizontalGradient(listOf(Tint.of(.18f), Tint.of(.05f))))) {
+        val backdrop = if (Ui.isOled) Modifier.background(Color.Black) else Modifier.background(
+            Brush.horizontalGradient(listOf(Tint.of(.18f), Tint.of(.05f))))
+        BoxWithConstraints(Modifier.fillMaxSize().then(backdrop).safeDrawingPadding()) {
             val sideWidth = (maxWidth * .21f).coerceIn(144.dp, 210.dp)
             Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(Modifier.width(sideWidth).fillMaxHeight().testTag("settingsCategories")
@@ -112,58 +132,83 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
                 Column(Modifier.weight(1f).fillMaxHeight()
                     .background(PanelHi.copy(alpha = .45f), RoundedCornerShape(TvTokens.Shape.Panel.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Text(title, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, color = Fg,
-                        modifier = Modifier.semantics { heading() })
-                    Text(resources.getString(current?.description ?: R.string.player_settings_search_summary),
-                        fontSize = TvTokens.Type.Compact.sp, color = Mute, modifier = Modifier.padding(top = 2.dp, bottom = 7.dp))
-                    key(category) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (page != null) PlayerIconAction(resources.getString(R.string.ui_back), Icons.AutoMirrored.Outlined.ArrowBack,
+                            modifier = Modifier.focusRequester(backFocus), onClick = ::back)
+                        Column(Modifier.weight(1f)) {
+                            Text(title, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, color = Fg,
+                                modifier = Modifier.semantics { heading() })
+                            Text(summary, fontSize = TvTokens.Type.Compact.sp, color = Mute,
+                                modifier = Modifier.padding(top = 2.dp, bottom = 7.dp))
+                        }
+                    }
+                    key(category, page) {
                         val list = rememberLazyListState()
-                        val sections = PlayerSettingsIndex.sections.filter { it.category == category }
                         val focusAnchor = remember { FocusRequester() }
+                        val topics = sections.filter { it.advanced == (page == AdvancedSettingsPage) }
+                        val showAdvanced = page == null && sections.any { it.advanced }
+                        val firstTopic = returnTopic ?: topics.firstOrNull()?.id ?: AdvancedSettingsPage
                         LazyColumn(
                             Modifier.weight(1f).fillMaxWidth().testTag("settingsContent")
                                 .focusRequester(pane).onFocusChanged { paneHasFocus = it.hasFocus }.focusGroup()
                                 .settingsRemoteScroll(list, rail.getValue(category), rtl),
                             state = list,
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (current == null) 4.dp else 11.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (current == null) {
-                                item { TvTextField(query, { query = it.take(120) }, Modifier.fillMaxWidth(),
-                                    placeholder = title, focusRequester = focusAnchor, fontSize = TvTokens.Type.Body.sp,
-                                    imeAction = androidx.compose.ui.text.input.ImeAction.Search) }
-                                if (query.isNotBlank()) {
-                                    val results = PlayerSettingsIndex.search(query, resources)
-                                    if (results.isEmpty()) item {
-                                        Text(resources.getString(R.string.ui_no_settings_match, query), color = Mute,
-                                            fontSize = TvTokens.Type.Compact.sp)
-                                    }
-                                    items(results, key = { it.id }) { result ->
-                                        val group = playerSettingsCategories.first { it.id == result.category }
-                                        TvSettingsResult(resources.getString(result.title), resources.getString(group.label), group.icon) {
-                                            keyboard?.hide()
-                                            category = result.category
-                                            anchor = result.id
-                                            backToSearch = true
-                                            enterPane = true
+                            when {
+                                current == null -> {
+                                    item { TvTextField(query, { query = it.take(120) }, Modifier.fillMaxWidth(),
+                                        placeholder = title, focusRequester = focusAnchor, fontSize = TvTokens.Type.Body.sp,
+                                        imeAction = androidx.compose.ui.text.input.ImeAction.Search) }
+                                    if (query.isNotBlank()) {
+                                        val results = PlayerSettingsIndex.search(query, resources)
+                                        if (results.isEmpty()) item {
+                                            Text(resources.getString(R.string.ui_no_settings_match, query), color = Mute,
+                                                fontSize = TvTokens.Type.Compact.sp)
+                                        }
+                                        items(results, key = { it.id }) { result ->
+                                            val group = playerSettingsCategories.first { it.id == result.category }
+                                            TvSettingsResult(resources.getString(result.title), resources.getString(group.label), result.icon) {
+                                                keyboard?.hide()
+                                                category = result.category
+                                                backToSearch = true
+                                                open(result.id)
+                                            }
                                         }
                                     }
                                 }
-                            } else {
-                                items(sections, key = { it.id }) { section ->
-                                    Box(Modifier.fillMaxWidth().then(
-                                        if (section.id == (anchor ?: sections.first().id)) Modifier.focusRequester(focusAnchor)
-                                        else Modifier)) {
-                                        CompositionLocalProvider(LocalTvSettingsTitle provides title) { content(section.id) }
+                                selected != null -> item(selected.id) {
+                                    Box(Modifier.fillMaxWidth().focusRequester(focusAnchor)) {
+                                        CompositionLocalProvider(LocalTvSettingsTitle provides title) { content(selected.id) }
+                                    }
+                                }
+                                else -> {
+                                    items(topics, key = { it.id }) { topic ->
+                                        val row = if (firstTopic == topic.id) Modifier.focusRequester(focusAnchor) else Modifier
+                                        TvSettingsResult(resources.getString(topic.title), resources.getString(topic.summary), topic.icon, row) {
+                                            open(topic.id)
+                                        }
+                                    }
+                                    if (showAdvanced) item(AdvancedSettingsPage) {
+                                        val row = if (firstTopic == AdvancedSettingsPage) Modifier.focusRequester(focusAnchor) else Modifier
+                                        TvSettingsResult(resources.getString(R.string.player_settings_advanced),
+                                            resources.getString(R.string.player_settings_advanced_summary), Icons.Outlined.Tune, row) {
+                                            open(AdvancedSettingsPage)
+                                        }
                                     }
                                 }
                             }
                         }
-                        LaunchedEffect(category, anchor, enterPane) {
+                        LaunchedEffect(category, page, enterPane) {
                             if (enterPane) {
-                                if (anchor != null) list.scrollToItem(sections.indexOfFirst { it.id == anchor }.coerceAtLeast(0))
+                                if (returnTopic != null && selected == null) {
+                                    val index = if (firstTopic == AdvancedSettingsPage && showAdvanced) topics.size
+                                        else topics.indexOfFirst { it.id == firstTopic }.coerceAtLeast(0)
+                                    list.scrollToItem(index)
+                                }
                                 withFrameNanos {}
-                                if (!focusAnchor.requestFocus()) pane.requestFocus()
+                                if (!focusAnchor.requestFocus() && !pane.requestFocus() && page != null) backFocus.requestFocus()
                                 enterPane = false
                             }
                         }
@@ -195,15 +240,17 @@ private fun TvSettingsCategory(label: String, icon: ImageVector, picked: Boolean
 }
 
 @Composable
-private fun TvSettingsResult(title: String, description: String, icon: ImageVector, onClick: () -> Unit) {
-    Focusable(onClick, Modifier.fillMaxWidth(), radius = TvTokens.Shape.Large, container = Wash,
+private fun TvSettingsResult(title: String, description: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Focusable(onClick, modifier.fillMaxWidth(), radius = TvTokens.Shape.Large, container = Wash,
         focusedContainer = PillColor, focusedContent = OnPillColor, outline = false, focusedScale = TvTokens.Focus.None) {
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, null, Modifier.size(18.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Box(Modifier.size(32.dp).background(LocalContentColor.current.copy(alpha = .10f), RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp)) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, fontSize = TvTokens.Type.Label.sp, fontWeight = FontWeight.Medium, maxLines = 2)
-                Text(description, fontSize = TvTokens.Type.Caption.sp, color = LocalContentColor.current.copy(alpha = .75f))
+                Text(description, fontSize = TvTokens.Type.Caption.sp, color = LocalContentColor.current.copy(alpha = .75f),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
         }

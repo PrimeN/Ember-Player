@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -206,7 +207,7 @@ fun SwitchChip(label: String, on: Boolean, modifier: Modifier = Modifier, locked
     val accent = MaterialTheme.colorScheme.primary
     val shownOn = on && !locked
     val settings = app.ember.player.LocalTvSettingsTitle.current != null
-    val height = if (settings) Modifier else Modifier.sizeIn(minHeight=48.dp)
+    val height = if (settings) Modifier.fillMaxWidth().heightIn(min = 38.dp) else Modifier.sizeIn(minHeight=48.dp)
     val labelStyle = MaterialTheme.typography.labelLarge.let {
         if (settings) it.copy(fontSize=TvTokens.Type.Label.sp, lineHeight=18.sp) else it
     }
@@ -218,12 +219,12 @@ fun SwitchChip(label: String, on: Boolean, modifier: Modifier = Modifier, locked
             toggleableState = if (shownOn) ToggleableState.On else ToggleableState.Off
             stateDescription = if (locked) uiResources.getString(R.string.ui_off_not_available) else if (on) uiResources.getString(R.string.ui_on) else uiResources.getString(R.string.ui_off)
         }.onFocusChanged { focused = it.isFocused || it.hasFocus }.then(if (locked) Modifier.alpha(0.5f) else Modifier),
-        radius = TvTokens.Shape.Pill,
+        radius = if (settings) TvTokens.Shape.Large else TvTokens.Shape.Pill,
         container = Wash,
         focusedContainer = PillColor,
         focusedContent = OnPillColor,
         outline = false,
-        focusedScale = TvTokens.Focus.Control,
+        focusedScale = if (settings) TvTokens.Focus.None else TvTokens.Focus.Control,
     ) {
         Row(
             height.padding(start = if (label.isEmpty()) 10.dp else if (settings) 12.dp else 18.dp, end = 10.dp,
@@ -231,7 +232,7 @@ fun SwitchChip(label: String, on: Boolean, modifier: Modifier = Modifier, locked
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (label.isNotEmpty()) Text(label, modifier=Modifier.weight(1f,fill=false), style = labelStyle, fontWeight = FontWeight.Medium, maxLines = 2, overflow=TextOverflow.Ellipsis)
+            if (label.isNotEmpty()) Text(label, modifier=Modifier.weight(1f,fill=settings), style = labelStyle, fontWeight = FontWeight.Medium, maxLines = 2, overflow=TextOverflow.Ellipsis)
             // On: accent track (darker on the white focused pill); off: grey track.
             val track = when {
                 shownOn && focused -> lerp(accent, Color.Black, 0.25f)

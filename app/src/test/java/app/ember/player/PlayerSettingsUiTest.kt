@@ -23,7 +23,14 @@ class PlayerSettingsUiTest {
         val rail=hasAnyAncestor(hasTestTag("settingsCategories"))
         val pane=hasAnyAncestor(hasTestTag("settingsContent"))
         compose.onNode(hasText("Playback") and rail).assertIsFocused()
-        compose.onNode(hasText("Controls · Ember") and pane).assertIsDisplayed()
+        compose.onNode(hasText("Player controls") and pane).assertIsDisplayed()
+        compose.onNode(hasText("Advanced functions") and pane).assertIsDisplayed()
+        compose.onRoot().performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
+        compose.onNode(hasText("Player controls") and pane).assertIsFocused()
+        compose.onRoot().performKeyInput { keyDown(Key.DirectionCenter); keyUp(Key.DirectionCenter) }
+        compose.onNode(hasText("Playback core") and pane).assertIsDisplayed()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNode(hasText("Player controls") and pane).assertIsFocused()
         compose.onNode(hasText("Search") and rail).performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.onRoot().performKeyInput { keyDown(Key.DirectionCenter); keyUp(Key.DirectionCenter) }
         compose.onNode(hasSetTextAction() and pane).performTextInput("PIN")
@@ -34,9 +41,20 @@ class PlayerSettingsUiTest {
         compose.activityRule.scenario.onActivity {it.onBackPressedDispatcher.onBackPressed()}
         compose.onNode(hasText("Private media") and pane).assertIsDisplayed()
     }
-    private fun category(label:String){compose.onNodeWithTag("settingsCategories").performScrollToNode(hasText(label));compose.onNodeWithText(label).performSemanticsAction(SemanticsActions.OnClick){it()}}
+    private fun category(label: String) {
+        compose.onNodeWithTag("settingsCategories").performScrollToNode(hasText(label))
+        compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settingsCategories"))).performClick()
+    }
+    private fun topic(label: String) {
+        val item = hasText(label) and hasClickAction()
+        compose.onNodeWithTag("settingsContent").performScrollToNode(item)
+        compose.onNode(item and hasAnyAncestor(hasTestTag("settingsContent"))).performClick()
+    }
+
     @Test fun aboutLinksToThePublicPrivacyPolicy() {
         category("About")
+        compose.onNodeWithText("Updates").assertIsDisplayed()
+        topic("Legal")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Privacy policy"))
         compose.onNodeWithText("Privacy policy").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.runOnIdle {
@@ -47,6 +65,7 @@ class PlayerSettingsUiTest {
     }
     @Test fun controlStylePickerPersistsTheSelectedPlayerInterface() {
         category("Playback")
+        topic("Player controls")
         compose.onNodeWithText("Controls · Ember").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.onNodeWithContentDescription("Streaming").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.runOnIdle {assertEquals("streaming",Prefs(RuntimeEnvironment.getApplication()).playbackConfig.playerInterface)}
@@ -54,6 +73,7 @@ class PlayerSettingsUiTest {
     }
     @Test fun playbackCorePickerOffersManualMpvAndMedia3AndPreservesSavedIds() {
         category("Playback")
+        topic("Player controls")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Playback core · Automatic"))
         compose.onNodeWithText("Playback core · Automatic").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.onNodeWithContentDescription("mpv").performSemanticsAction(SemanticsActions.OnClick){it()}
@@ -65,6 +85,7 @@ class PlayerSettingsUiTest {
     }
     @Test fun pictureEnhancementHasAPersistentMasterOffSwitch() {
         category("Picture & HDR")
+        topic("Picture enhancement")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Picture enhancement") and hasClickAction())
         compose.onNode(hasText("Picture enhancement") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.runOnIdle {assertEquals(false,Prefs(RuntimeEnvironment.getApplication()).playbackConfig.picture.enabled)}
@@ -73,6 +94,7 @@ class PlayerSettingsUiTest {
 
     @Test fun hdrOutputChoicesPersistWithoutChangingTheDefaultEngine() {
         category("Picture & HDR")
+        topic("HDR output")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("HDR to SDR output") and hasClickAction())
         compose.onNode(hasText("HDR to SDR output") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Tone mapping · BT.2390"))
@@ -85,21 +107,25 @@ class PlayerSettingsUiTest {
     }
     @Test fun usersCanNameAndSaveAPictureProfileFromSettings() {
         category("Picture & HDR")
-        compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Profile name",substring=true))
+        topic("Saved picture / shader profiles")
+        compose.onNodeWithText("Profile name", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Save current picture settings").performClick()
         compose.onNodeWithText("Profile name",substring=true).performTouchInput {click()}
         compose.onNode(hasSetTextAction()).performTextInput("Movie night")
-        compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Save current picture settings") and hasClickAction())
-        compose.onNodeWithText("Save current picture settings").performSemanticsAction(SemanticsActions.OnClick){it()}
+        compose.onNodeWithText("Save").performClick()
         compose.runOnIdle {assertEquals("Movie night",Prefs(RuntimeEnvironment.getApplication()).playbackConfig.pictureProfiles.single().name)}
     }
 
     @Test fun customNetworkAndRendererChoicesPersistThroughSettings() {
         category("Network & cache")
+        topic("Advanced functions")
+        topic("Network and buffering")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Custom buffering") and hasClickAction())
         compose.onNode(hasText("Custom buffering") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.runOnIdle {assertEquals(true,Prefs(RuntimeEnvironment.getApplication()).playbackConfig.stream.custom)}
-        compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick){it()}
         category("Picture & HDR")
+        topic("Advanced functions")
+        topic("Video decoding")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("mpv renderer · Automatic"))
         compose.onNodeWithText("mpv renderer · Automatic").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.onNodeWithContentDescription("Advanced GPU").performSemanticsAction(SemanticsActions.OnClick){it()}
@@ -107,6 +133,7 @@ class PlayerSettingsUiTest {
     }
     @Test fun experimentalExpansionIsOptionalAndDoesNotSelectANewEngineInSettings() {
         category("Picture & HDR")
+        topic("HDR output")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("SDR to HDR · experimental") and hasClickAction())
         compose.onNode(hasText("SDR to HDR · experimental") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.runOnIdle {
@@ -117,11 +144,11 @@ class PlayerSettingsUiTest {
 
     @Test fun settingsSearchOpensTheRealAudioSectionAndBackRestoresResults() {
         compose.onNodeWithText("Search settings").performTextInput("Bluetooth")
-        compose.onNodeWithText("Audio").performSemanticsAction(SemanticsActions.OnClick){it()}
+        compose.onNodeWithText("Audio sync").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Bluetooth delay:",substring=true))
         compose.onNodeWithText("Bluetooth delay:",substring=true).assertExists()
         compose.onNodeWithContentDescription("Back").performSemanticsAction(SemanticsActions.OnClick){it()}
-        compose.onNodeWithText("Audio").assertExists()
+        compose.onNodeWithText("Audio sync").assertExists()
         compose.onNodeWithText("Bluetooth").assertExists()
     }
     @Test fun emptySearchDoesNotInventResultsAndPrivacyAndBackupRemainReachable() {
@@ -142,6 +169,7 @@ class PlayerSettingsUiTest {
             val bookmarks=app.ember.tv.player.PlaybackBookmarks(context,"shared")
             org.junit.Assert.assertTrue(bookmarks.add(media.key,50_000,"Keep bookmark"))
             category("Private media")
+            topic("Private media")
             fun openClear(){compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Clear all saved activity"));compose.onNodeWithText("Clear all saved activity").performSemanticsAction(SemanticsActions.OnClick){it()}}
             openClear();compose.onNodeWithText("Cancel").performSemanticsAction(SemanticsActions.OnClick){it()}
             compose.runOnIdle {assertEquals(1,history.read().size);org.junit.Assert.assertNotNull(positions.get(media.key));assertEquals("Keep bookmark",bookmarks.read(media.key).single().name)}
@@ -153,6 +181,7 @@ class PlayerSettingsUiTest {
 
     @Test fun subtitleLanguagesSaveImmediatelyAndInvalidEditsKeepTheLastValidCodes() {
         category("Subtitles")
+        topic("Subtitle defaults")
         compose.onNodeWithText("Languages: en, fr, ja",substring=true).performTouchInput {click()}
         compose.onNode(hasSetTextAction()).performTextReplacement("en, pt-br")
         compose.runOnIdle {assertEquals(listOf("en","pt-BR"),Prefs(RuntimeEnvironment.getApplication()).subtitleConfig.languages)}
@@ -166,12 +195,29 @@ class PlayerSettingsUiTest {
 
     @Test fun networkPreviewsCanBeDisabledAndTheChoicePersists() {
         category(RuntimeEnvironment.getApplication().getString(app.ember.tv.R.string.ui_network_cache))
+        topic("Network previews")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Network media previews"))
         compose.onNodeWithText("Network media previews").performSemanticsAction(SemanticsActions.OnClick){it()}
         compose.runOnIdle {assertEquals(false,Prefs(RuntimeEnvironment.getApplication()).networkMediaPreviews)}
         category("Playback");category(RuntimeEnvironment.getApplication().getString(app.ember.tv.R.string.ui_network_cache))
+        topic("Network previews")
         compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Network media previews"))
         compose.runOnIdle {assertEquals(false,Prefs(RuntimeEnvironment.getApplication()).networkMediaPreviews)}
     }
 
+    @Test fun oledModePersistsAndUsesTheTrueBlackPalette() {
+        category("Appearance")
+        topic("Theme and colors")
+        compose.onNodeWithText("Theme · Dark").performClick()
+        compose.onNodeWithContentDescription("OLED (true black)").performClick()
+        compose.onNodeWithText("Theme · OLED (true black)").assertExists()
+        compose.runOnIdle {
+            val prefs = Prefs(RuntimeEnvironment.getApplication())
+            assertEquals(true, prefs.oled)
+            assertEquals("night", prefs.theme)
+            assertEquals(true, app.ember.tv.ui.Ui.isOled)
+            assertEquals(androidx.compose.ui.graphics.Color.Black,
+                app.ember.tv.ui.emberColorScheme(prefs.accent, day = false, oled = prefs.oled).background)
+        }
+    }
 }

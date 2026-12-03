@@ -3,6 +3,9 @@ package app.ember.player
 import app.ember.tv.R
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.sp
@@ -14,15 +17,37 @@ import app.ember.tv.ui.*
 internal fun PictureProfileSettings(config:PlaybackConfig,save:(PlaybackConfig)->Unit) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
-    var name by remember {mutableStateOf("")}
+    var creating by remember { mutableStateOf(false) }
     var chosen by remember {mutableStateOf("")}
     var deleting by remember {mutableStateOf<String?>(null)}
     var notice by remember {mutableStateOf<PlayerFeedback?>(null)}
     val profiles=PictureProfiles.normalized(config).pictureProfiles
     Text(uiResources.getString(R.string.ui_save_upscaling_shader_color_debanding_smoothing_and_hdr_choices),style=androidx.tv.material3.MaterialTheme.typography.bodySmall,color=Mute)
-    TvTextField(name,{name=it.take(32);notice=null},Modifier.fillMaxWidth(),placeholder=uiResources.getString(R.string.ui_profile_name),startEditing=!PlayerTouchControls.isTelevision(androidx.compose.ui.platform.LocalContext.current))
-    PlayerAction(uiResources.getString(R.string.ui_save_current_picture_settings)) {
-        runCatching {PictureProfiles.save(config,name,PictureState.from(config))}.onSuccess {save(it);notice=PlayerFeedback(uiResources.getString(R.string.ui_profile_saved),false)}.onFailure {notice=PlayerFeedback(uiResources.getString(PresetValidationException.resource(it)))}
+    val createLabel = uiResources.getString(R.string.ui_save_current_picture_settings)
+    PlayerAction(createLabel, Icons.Outlined.BookmarkAdd, primary = true) { creating = true }
+    if (creating) {
+        var name by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
+        fun submit() {
+            runCatching { PictureProfiles.save(config, name, PictureState.from(config)) }.onSuccess { updated ->
+                save(updated)
+                chosen = updated.pictureProfiles.firstOrNull { it.name == name.trim() }?.id.orEmpty()
+                creating = false
+                notice = PlayerFeedback(uiResources.getString(R.string.ui_profile_saved), false)
+            }.onFailure { error = uiResources.getString(PresetValidationException.resource(it)) }
+        }
+        TvDialog({ creating = false }, width = 410.dp, height = 265.dp, resizeForKeyboard = true,
+            scrollContent = true, contentPadding = 16.dp) {
+            DialogHeading(createLabel)
+            TvTextField(name, { name = it.take(32); error = null }, Modifier.fillMaxWidth(),
+                placeholder = uiResources.getString(R.string.ui_profile_name), fontSize = 15.sp,
+                minHeight = 42.dp, onSubmit = ::submit)
+            error?.let { PlayerErrorText(it) }
+            ButtonRow {
+                PlayerAction(uiResources.getString(R.string.ui_save), primary = true, onClick = ::submit)
+                PlayerAction(uiResources.getString(R.string.ui_cancel)) { creating = false }
+            }
+        }
     }
     if(profiles.isNotEmpty()) {
         val selected=profiles.firstOrNull {it.id==chosen} ?: profiles.first()

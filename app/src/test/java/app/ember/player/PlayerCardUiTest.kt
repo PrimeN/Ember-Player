@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -83,5 +84,21 @@ class PlayerCardUiTest {
         assertEquals(7, visible.size)
         visible.take(6).forEach { assertEquals(visible.first(), it, 1f) }
         assertTrue("Visible portion of the seventh poster: ${visible.last()}", visible.last() >= visible.first() * .25f)
+    }
+    @Test @Config(qualifiers="w960dp-h540dp-land-television-mdpi")
+    fun allTvShortcutsShareACenteredRowAndCanBeOpened() {
+        var opened: PlayerLibraryDestination? = null
+        compose.setContent { PlayerTheme(Prefs(LocalContext.current)) {
+            LibraryShortcuts { opened = it }
+        } }
+        val row = compose.onNodeWithTag("tv-library-shortcuts").fetchSemanticsNode().boundsInRoot
+        val tiles = listOf("FOLDERS", "NETWORK", "PLAYLISTS", "DOWNLOADS", "PRIVATE")
+            .map { compose.onNodeWithTag("library-shortcut-$it") }
+        val bounds = tiles.map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        assertEquals(row.left + row.right, bounds.first().left + bounds.last().right, 2f)
+        bounds.forEach { assertEquals(bounds.first().top, it.top, 1f) }
+        tiles[3].performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        tiles[3].assertIsFocused().performKeyInput { keyDown(Key.DirectionCenter); keyUp(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(PlayerLibraryDestination.DOWNLOADS, opened) }
     }
 }
