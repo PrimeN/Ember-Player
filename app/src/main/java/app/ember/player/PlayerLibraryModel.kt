@@ -91,12 +91,13 @@ internal class PlayerLibrarySnapshot(
         val values=source.filter {value->
             val saved=positions[value.key]
             val watched=saved!=null && saved.duration>0 && saved.position>=saved.duration*.95
-            !hidden(value.media.uri) && when(filter) {
+            val matches = when(filter) {
                 PlayerLibraryFilter.ALL->true
                 PlayerLibraryFilter.CONTINUING->saved!=null && PositionStore.canResume(saved.position,saved.duration)
                 PlayerLibraryFilter.WATCHED->watched
                 PlayerLibraryFilter.UNWATCHED->!watched
             }
+            matches && !hidden(value.media.uri)
         }.drop(offset).take(101).map(::progress).toList()
         return PlayerLibraryPage(values.take(100),(offset+100).takeIf {values.size>100},indexUnavailable)
     }

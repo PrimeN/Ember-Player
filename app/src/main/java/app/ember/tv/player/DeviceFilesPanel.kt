@@ -86,14 +86,28 @@ internal fun DeviceFilesPanel(
         }
     }
     fun open(items: List<DeviceFile>) = operation {
-        val queue = items.filterNot {it.directory||app.ember.player.PrivateMedia.hidden(it.uri.toString())}.map { QueueMedia(it.uri.toString(), it.name,directory=it.parent.toString()) }
-        if (queue.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                MediaHistory(activity).add(queue)
-                FolderPlaybackHistory(activity).remember(items.first().parent,RecentMedia(queue.first().uri,queue.first().title))
+        val queue = withContext(Dispatchers.IO) {
+            val removed = mutableSetOf<String>()
+            val selected = items.filter { file ->
+                val uri = file.uri.toString()
+                !file.directory && !app.ember.player.PrivateMedia.hidden(uri) &&
+                    when (MediaAvailability.check(activity, uri, open = true)) {
+                        MediaAvailability.AVAILABLE -> true
+                        MediaAvailability.MISSING -> { removed.add(uri); false }
+                        MediaAvailability.UNAVAILABLE -> false
+                    }
             }
-            MediaFiles.launch(activity, queue)
+            MediaAvailability.discardMissing(activity, removed)
+            if (removed.isNotEmpty()) MediaLibraryScanner.request(activity, onOpen = true)
+            selected.map { QueueMedia(it.uri.toString(), it.name, directory = it.parent.toString()) }.also { available ->
+                if (available.isNotEmpty()) {
+                    MediaHistory(activity).add(available)
+                    history.remember(selected.first().parent, RecentMedia(available.first().uri, available.first().title))
+                }
+            }
         }
+        if (queue.isNotEmpty()) MediaFiles.launch(activity, queue)
+        else notice = uiResources.getString(R.string.ui_this_file_is_unavailable_renew_folder_access_or_select)
     }
     fun back() {
         if (parents.size > 1) parents = parents.dropLast(1) else {root = null; parents = emptyList()}

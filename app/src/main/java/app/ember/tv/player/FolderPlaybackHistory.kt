@@ -29,11 +29,16 @@ internal class FolderPlaybackHistory(private val readValue:()->String?,private v
     fun resetUnreadable():Boolean=synchronized(lock) {
         app.ember.player.storage.resetUnreadableList(::load){writeValue("{}")}
     }
-    private fun update(change:(Map<String,RecentMedia>)->Map<String,RecentMedia>):Boolean=synchronized(lock) {
-        try {writeValue(Json.encodeToString(change(load())))}
+    private fun update(skipUnchanged: Boolean = false, change:(Map<String,RecentMedia>)->Map<String,RecentMedia>):Boolean=synchronized(lock) {
+        try {
+            val before = load()
+            val after = change(before)
+            (skipUnchanged && before == after) || writeValue(Json.encodeToString(after))
+        }
         catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(_:Exception){false}
     }
+    fun remove(uris: Set<String>): Boolean = update(skipUnchanged = true) { entries -> entries.filterValues { it.uri !in uris } }
     fun purgeHidden():Boolean=update {it.filterValues {value->visible(value.uri)}}
     fun get(directory:Uri):RecentMedia?=runCatching {readForDisplay()[CachePolicy.digest(directory.toString())]}.getOrNull()
     fun remember(directory:Uri,media:RecentMedia):Boolean {
@@ -59,6 +64,7 @@ internal fun transferFilePlaybackState(context:Context,file:DeviceFile,to:Uri,pa
     val config=prefs.playbackConfig
     val migrated=GeometryMemory.moved(PictureProfiles.moved(config,fromKey,toKey),fromKey,toKey)
     if(migrated!=config)prefs.playbackConfig=migrated
+    if (file.uri != to) DeviceThumbnails.forget(context, setOf(file.uri.toString()))
     val scope=LocalActivity.scope(context)
     PositionStore(context,scope).moveKey(fromKey,toKey)
     TrackMemory(context,scope).moveKey(fromKey,toKey)

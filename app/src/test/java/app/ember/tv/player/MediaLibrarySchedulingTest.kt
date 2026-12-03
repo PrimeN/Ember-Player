@@ -19,7 +19,7 @@ class MediaLibrarySchedulingTest {
     private val app:Application get()=RuntimeEnvironment.getApplication()
     private val scheduler get()=app.getSystemService(JobScheduler::class.java)
     private val folder=DeviceFolder("content://device.files/tree/root","Root")
-    @Test fun firstStartupSchedulesTheJobAndFreshReturnsDoNotRescan()=runBlocking {
+    @Test fun appOpenRescansAFreshIndexAndActivityReturnsKeepTheThrottle()=runBlocking {
         PlayerUiStoreFixture(app).use {
             assertTrue(DeviceFolders(app).add(folder))
             MediaLibraryScanner.request(app).join()
@@ -31,7 +31,7 @@ class MediaLibrarySchedulingTest {
             MediaLibraryScanner.completed(app,listOf(folder))
             MediaLibraryScanner.request(app).join()
             assertNull(scheduler.getPendingJob(MediaLibraryScanner.JOB_ID))
-            MediaLibraryScanner.request(app,true).join()
+            MediaLibraryScanner.request(app, onOpen = true).join()
             assertNotNull(scheduler.getPendingJob(MediaLibraryScanner.JOB_ID))
             MediaLibraryScanner.cancel(app)
         }

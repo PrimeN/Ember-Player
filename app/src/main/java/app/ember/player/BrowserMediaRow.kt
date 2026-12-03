@@ -9,7 +9,7 @@ import app.ember.tv.player.*
 internal fun DeviceMediaRow(file:DeviceFile,modifier:Modifier=Modifier,selected:Boolean=false,compact:Boolean=false,click:()->Unit) {
     val context=LocalContext.current
     val preview by produceState(BrowserPreview(),file.uri,file.size,file.modified) {
-        if(!PrivateMedia.hidden(file.uri.toString())||PrivateMedia.unlocked.value)value=DeviceThumbnails.preview(context,file)
+        value = DeviceThumbnails.preview(context, file) { !PrivateMedia.hidden(file.uri.toString()) || PrivateMedia.unlocked.value }
     }
     PlayerFileRow(file.name,file.directory,modifier,selected,preview,DeviceThumbnails.audio(file.name),compact=compact,click=click)
 }

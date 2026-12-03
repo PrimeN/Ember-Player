@@ -99,8 +99,26 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
         opening=true;notice=null
         openingJob=scope.launch {
             try {
-                withContext(Dispatchers.IO){MediaHistory(activity).add(listOf(media))}
-                ensureActive();MediaFiles.launch(activity,listOf(media))
+                val available = withContext(Dispatchers.IO) {
+                    when (MediaAvailability.check(activity, media.uri, open = true)) {
+                        MediaAvailability.AVAILABLE -> {
+                            MediaHistory(activity).add(listOf(media))
+                            true
+                        }
+                        MediaAvailability.MISSING -> {
+                            MediaAvailability.discardMissing(activity, setOf(media.uri))
+                            MediaLibraryScanner.request(activity, onOpen = true)
+                            false
+                        }
+                        MediaAvailability.UNAVAILABLE -> false
+                    }
+                }
+                ensureActive()
+                if (available) MediaFiles.launch(activity, listOf(media))
+                else {
+                    notice = uiResources.getString(R.string.ui_this_file_is_unavailable_renew_folder_access_or_select)
+                    localRevision++
+                }
             }catch(e:CancellationException){throw e}
              catch(_:Exception){notice=uiResources.getString(R.string.ui_this_file_is_unavailable_renew_folder_access_or_select)}
             finally {opening=false}
@@ -274,7 +292,10 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
             if (television) add(MenuOption(uiResources.getString(R.string.ui_browse_library), icon = Icons.Outlined.FolderOpen) { browseMenu = true })
             if (television) add(MenuOption(uiResources.getString(R.string.ui_settings), icon = Icons.Outlined.Settings, onPick = ::settings))
             add(MenuOption(uiResources.getString(R.string.ui_open_stream_url), icon = Icons.Outlined.Link) { stream = true })
-            add(MenuOption(uiResources.getString(R.string.ui_refresh_library_view), icon = Icons.Outlined.Refresh) { localRevision++ })
+            add(MenuOption(uiResources.getString(R.string.ui_refresh_library_view), icon = Icons.Outlined.Refresh) {
+                MediaLibraryScanner.request(activity, onOpen = true)
+                localRevision++
+            })
             add(MenuOption(uiResources.getString(R.string.ui_clear_recent_media), icon = Icons.Outlined.History) { clearingRecent = true })
         }
         OptionMenu(uiResources.getString(R.string.ui_more_options), options) { menu = false }

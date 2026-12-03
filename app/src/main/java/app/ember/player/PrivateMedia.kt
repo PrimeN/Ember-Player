@@ -241,10 +241,10 @@ internal object PrivateMedia {
         val items=state.value.items.filterNot {it.uri in replacing}+saved
         require(items.size<=256){"Private media is limited to 256 saved entries."}
         save(state.value.copy(items=items))
+        DeviceThumbnails.clearDisk(app)
         // Removing old activity also removes titles from folder recents and saved resume markers.
         check(MediaHistory(app).purgeHidden())
         check(FolderPlaybackHistory(app).purgeHidden())
-        DeviceThumbnails.clear()
         handler.post {BackgroundAudioService.stopPrivatePlayback()}
     }
     @Synchronized fun remove(uri:String){check(unlocked.value&&!unavailable);save(state.value.copy(items=state.value.items.filterNot {it.uri==uri}))}

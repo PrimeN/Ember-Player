@@ -115,7 +115,7 @@ object CacheManagement {
             else check(CacheFiles.delete(File(root(context),kind.directory)))
         }
         if (CacheKind.IMAGES in kinds) {
-            app.ember.tv.player.DeviceThumbnails.clear()
+            attempt { check(app.ember.tv.player.DeviceThumbnails.clearDisk(context)) }
             attempt { context.imageLoader.diskCache?.clear(); context.imageLoader.memoryCache?.clear() }
             attempt { check(CacheFiles.delete(File(context.cacheDir,"hero-art-v1"))) }
             attempt { check(CacheFiles.delete(seekThumbnailDirectory(context))) }
@@ -141,7 +141,7 @@ object CacheManagement {
     suspend fun usage(context: Context): Usage = withContext(Dispatchers.IO) {
         awaitReady()
         gate.withLock { Usage(CacheKind.entries.associateWith { kind -> when (kind) {
-            CacheKind.IMAGES -> (context.imageLoader.diskCache?.size ?: 0L) + size(File(context.cacheDir,"hero-art-v1")) + size(seekThumbnailDirectory(context))
+            CacheKind.IMAGES -> (context.imageLoader.diskCache?.size ?: 0L) + size(File(context.cacheDir,"hero-art-v1")) + size(seekThumbnailDirectory(context)) + size(File(context.cacheDir, app.ember.tv.player.DeviceThumbnailDisk.DIRECTORY))
             CacheKind.METADATA -> size(File(root(context), kind.directory)) + size(File(context.cacheDir, "discover"))
             CacheKind.CATALOGS -> size(File(root(context), kind.directory)) + 0L
             CacheKind.NETWORK -> Net.base.cache?.size() ?: 0L

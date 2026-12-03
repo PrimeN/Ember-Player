@@ -92,18 +92,46 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
         finally {busy=false}
     }
     BackHandler(enabled=expanded!=null&&!searching){expanded=null}
-    val page=remember(snapshot,offsets,sort,actualFilter,version){snapshot.page(offsets.last(),sort,actualFilter,PrivateMedia::hidden)}
-    val visible=page.entries.filterNot {PrivateMedia.hidden(it.media.uri)}
-    val filtered=visible
-    val emptyLibrary=snapshot.entries.isEmpty()&&query.isBlank()
     val home=!flatFiles&&!searching&&filter==PlayerLibraryFilter.ALL&&query.isBlank()&&expanded==null&&offsets.size==1
-    val continuing=remember(snapshot){snapshot.continuing}.filterNot {PrivateMedia.hidden(it.media.uri)}
+    val offset = offsets.last()
+    val accessChecks = remember(snapshot, version, catalogRevision) { java.util.concurrent.ConcurrentHashMap<String, MediaAvailability>() }
+    var verified by remember(query, offset, sort, actualFilter, home) { mutableStateOf<VerifiedLibraryPage?>(null) }
+    LaunchedEffect(snapshot, version, offset, sort, actualFilter, home, catalogRevision) {
+        verified = withContext(Dispatchers.IO) {
+            val scope = this
+            val missing = mutableSetOf<String>()
+            fun excluded(uri: String): Boolean {
+                scope.ensureActive()
+                if (PrivateMedia.hidden(uri)) return true
+                val state = accessChecks[uri] ?: MediaAvailability.check(activity, uri).also { accessChecks.putIfAbsent(uri, it) }
+                if (state == MediaAvailability.MISSING) missing.add(uri)
+                return state != MediaAvailability.AVAILABLE
+            }
+            val page = snapshot.page(offset, sort, actualFilter, ::excluded)
+            val continuing = if (home) snapshot.continuing.filterNot { excluded(it.media.uri) } else emptyList()
+            scope.ensureActive()
+            MediaAvailability.discardMissing(activity, missing)
+            VerifiedLibraryPage(snapshot, page, continuing)
+        }
+    }
+    val page = verified?.page ?: PlayerLibraryPage(emptyList(), null, snapshot.indexUnavailable)
+    val visible = page.entries.filterNot { PrivateMedia.hidden(it.media.uri) }
+    val filtered = visible
+    val emptyLibrary = query.isBlank() && (snapshot.entries.isEmpty() ||
+        (actualFilter == PlayerLibraryFilter.ALL && offset == 0 && verified != null && visible.isEmpty()))
+    val continuing = verified?.continuing.orEmpty().filterNot { PrivateMedia.hidden(it.media.uri) }
+    val loading = busy || verified == null || (visible.isEmpty() && verified?.snapshot !== snapshot)
+    val artworkVersion = version + scan.revision
     val unwatched=visible.filterNot {it.watched}
     val television=LocalPlayerTelevision.current
     val tablet = shortcuts != null && !television && !phone
     val density = LocalDensity.current
     val fontScale = density.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+        if (loading && visible.isEmpty()) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().testTag("library-loading"), color = MaterialTheme.colorScheme.primary)
+            return@BoxWithConstraints
+        }
         val columns=playerLibraryColumns(maxWidth.value/fontScale,television)
         val gap = if (television) TvPosterGap else 12.dp
         val cardWidth = if (television) {
@@ -122,7 +150,7 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
                 activity.startActivity(Intent(activity,ResumeBackgroundAudioActivity::class.java).putExtra(BackgroundAudioService.EXTRA_ID,playing.id))
             }}}
             casting?.let {value->item {PlayerAction(uiResources.getString(R.string.ui_receiver_a3878e ,value.receiver),Icons.Outlined.Cast,Modifier.fillMaxWidth()){activity.startActivity(Intent(activity,CastActivity::class.java))}}}
-            if(busy)item {LinearProgressIndicator(Modifier.fillMaxWidth().testTag("library-loading"),color=MaterialTheme.colorScheme.primary)}
+            if(loading)item {LinearProgressIndicator(Modifier.fillMaxWidth().testTag("library-loading"),color=MaterialTheme.colorScheme.primary)}
             if(home) {
                 if(continuing.isNotEmpty())item {
                     if (phone || tablet || television) {
@@ -136,19 +164,19 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
                             ) {
                                 items(continuing, key = { it.media.key }) { entry ->
                                     val modifier = Modifier.width(resumeWidth)
-                                    if (television) TvResumeCard(entry, modifier, version, entry.key in savedKeys) { play(entry.media) }
-                                    else TouchResumeCard(entry, modifier, version, entry.key in savedKeys) { play(entry.media) }
+                                    if (television) TvResumeCard(entry, modifier, artworkVersion, entry.key in savedKeys) { play(entry.media) }
+                                    else TouchResumeCard(entry, modifier, artworkVersion, entry.key in savedKeys) { play(entry.media) }
                                 }
                             }
                         }
-                    } else LibraryShelf(uiResources.getString(R.string.ui_continue_watching),continuing,resumeWidth,gap,false,version,savedKeys,play){expanded=PlayerLibraryFilter.CONTINUING.id}
+                    } else LibraryShelf(uiResources.getString(R.string.ui_continue_watching),continuing,resumeWidth,gap,false,artworkVersion,savedKeys,play){expanded=PlayerLibraryFilter.CONTINUING.id}
                 }
                 if (shortcuts != null && (!phone || !emptyLibrary)) item { LibraryShortcuts(shortcuts) }
                 if (visible.isNotEmpty()) {
                     val heading = if(sort==PlayerLibrarySort.MODIFIED&&visible.any {it.modified>0})
                         uiResources.getString(R.string.ui_recently_modified) else uiResources.getString(R.string.ui_your_videos)
                     if (grid) item {
-                        LibraryShelf(heading,visible,cardWidth,gap,true,version,savedKeys,play) { expanded=PlayerLibraryFilter.ALL.id }
+                        LibraryShelf(heading,visible,cardWidth,gap,true,artworkVersion,savedKeys,play) { expanded=PlayerLibraryFilter.ALL.id }
                     } else {
                         item { ShelfHeading(heading) { expanded=PlayerLibraryFilter.ALL.id } }
                         items(visible, key = { it.key }) { LibraryMediaListRow(it, play) }
@@ -159,22 +187,22 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
                     LazyRow(horizontalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(3.dp)) {
                         items(savedFolders,key={it.uri}) {folder->
                             LibraryFolderCard(folder,visible.firstOrNull {sameDocumentTree(it.media.uri,folder.uri)}?.media,
-                                Modifier.width(if(maxWidth>=600.dp)(maxWidth-gap*3)/4 else 184.dp),version){folders(folder.uri)}
+                                Modifier.width(if(maxWidth>=600.dp)(maxWidth-gap*3)/4 else 184.dp),artworkVersion){folders(folder.uri)}
                         }
                     }
                 }
-                if(grid&&unwatched.isNotEmpty())item {LibraryShelf(uiResources.getString(R.string.ui_unwatched),unwatched,cardWidth,gap,true,version,savedKeys,play){expanded=PlayerLibraryFilter.UNWATCHED.id}}
+                if(grid&&unwatched.isNotEmpty())item {LibraryShelf(uiResources.getString(R.string.ui_unwatched),unwatched,cardWidth,gap,true,artworkVersion,savedKeys,play){expanded=PlayerLibraryFilter.UNWATCHED.id}}
             } else {
                 if (shortcuts != null && !searching && query.isBlank() && expanded == null) item { LibraryShortcuts(shortcuts) }
                 item {Text(if(searching||query.isNotBlank())uiResources.getString(R.string.ui_search_results) else uiResources.getString(actualFilter.label),style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics {heading()})}
                 if(grid)items(filtered.chunked(columns),key={row->row.joinToString {it.media.key}}) {row->
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap)) {
-                        row.forEach {entry->PlayerMediaCard(entry,Modifier.weight(1f),version,portrait=true,saved=entry.key in savedKeys){play(entry.media)}}
+                        row.forEach {entry->PlayerMediaCard(entry,Modifier.weight(1f),artworkVersion,portrait=true,saved=entry.key in savedKeys){play(entry.media)}}
                         repeat(columns-row.size){Spacer(Modifier.weight(1f))}
                     }
                 } else items(filtered,key={it.media.key}) { LibraryMediaListRow(it, play) }
             }
-            if(filtered.isEmpty()&&!busy)item {
+            if(filtered.isEmpty()&&!loading)item {
                 if ((phone || tablet || television) && emptyLibrary && !searching && !page.indexUnavailable && error == null) {
                     LibraryWelcome(uiResources.getString(R.string.ui_open_a_file_or_add_a_media_folder_to), addFiles) { folders(null) }
                 } else PlayerSection(if(emptyLibrary)uiResources.getString(R.string.ui_your_media_ready_to_play) else uiResources.getString(R.string.ui_no_matching_media)) {
@@ -193,6 +221,8 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
         }
     }
 }
+
+private data class VerifiedLibraryPage(val snapshot: PlayerLibrarySnapshot, val page: PlayerLibraryPage, val continuing: List<PlayerLibraryMedia>)
 
 @Composable
 private fun LibraryMediaListRow(entry: PlayerLibraryMedia, play: (QueueMedia) -> Unit) {

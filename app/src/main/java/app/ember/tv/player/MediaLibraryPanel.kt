@@ -20,6 +20,7 @@ import kotlinx.coroutines.*
 internal fun MediaLibraryPanel(activity:ComponentActivity,refresh:Int,showTitle:Boolean=true) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
+    val scope = rememberCoroutineScope()
     val scan by MediaLibraryScanner.state.collectAsState()
     var query by remember {mutableStateOf("")}
     var offsets by remember {mutableStateOf(listOf(0))}
@@ -49,7 +50,18 @@ internal fun MediaLibraryPanel(activity:ComponentActivity,refresh:Int,showTitle:
         delay(200)
         try {page=withContext(Dispatchers.IO){
             if(DeviceFolders(activity).read().none {!app.ember.player.PrivateMedia.hidden(it.uri)})MediaLibrary.Result(emptyList(),null)
-            else MediaLibrary(activity).use {it.search(query,offsets.last())}
+            else {
+                val result = MediaLibrary(activity).use { it.search(query, offsets.last()) }
+                val missing = mutableSetOf<String>()
+                val available = result.entries.filter { media ->
+                    ensureActive()
+                    val access = MediaAvailability.check(activity, media.uri)
+                    if (access == MediaAvailability.MISSING) missing.add(media.uri)
+                    access == MediaAvailability.AVAILABLE
+                }
+                MediaAvailability.discardMissing(activity, missing)
+                result.copy(entries = available)
+            }
         }}
         catch(e:CancellationException){throw e}
         catch(_:Exception){page=MediaLibrary.Result(emptyList(),null);notice=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_library_unavailable_add_a_folder_and_refresh_its_index))}
@@ -57,7 +69,21 @@ internal fun MediaLibraryPanel(activity:ComponentActivity,refresh:Int,showTitle:
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         items(page.entries,key={it.key}) {media->PlayerAction(media.title,maxLines=1,modifier=Modifier.fillMaxWidth()) {
-            if(!app.ember.player.PrivateMedia.hidden(media.uri))runCatching {MediaFiles.launch(activity,listOf(media))}.onFailure {notice=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_this_file_is_unavailable_refresh_the_library_or_renew))}
+            if (!app.ember.player.PrivateMedia.hidden(media.uri)) scope.launch {
+                val access = withContext(Dispatchers.IO) {
+                    MediaAvailability.check(activity, media.uri, open = true).also {
+                        if (it == MediaAvailability.MISSING) MediaAvailability.discardMissing(activity, setOf(media.uri))
+                    }
+                }
+                if (access == MediaAvailability.AVAILABLE) {
+                    if (runCatching { MediaFiles.launch(activity, listOf(media)) }.isSuccess) return@launch
+                }
+                notice = app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_this_file_is_unavailable_refresh_the_library_or_renew))
+                if (access != MediaAvailability.AVAILABLE) {
+                    page = page.copy(entries = page.entries.filterNot { it.uri == media.uri })
+                    MediaLibraryScanner.request(activity, onOpen = true)
+                }
+            }
         }}
     }
     notice?.let {app.ember.player.PlayerFeedbackText(it)}

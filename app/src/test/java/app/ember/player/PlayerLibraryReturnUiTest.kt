@@ -1,6 +1,7 @@
 package app.ember.player
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import app.ember.tv.data.Prefs
 import app.ember.tv.player.*
+import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -28,7 +30,10 @@ class PlayerLibraryReturnUiTest {
     @Test fun pageAndScrollSurviveProgressPrivacyAndDestinationRefreshes() {
         PlayerUiStoreFixture(RuntimeEnvironment.getApplication()).use {
             val activity=Robolectric.buildActivity(MediaFilesActivity::class.java).get()
-            val values=(0 until 231).map {PlayerLibraryMedia(QueueMedia("content://media/video/$it","Clip $it"))}
+            val values = (0 until 231).map {
+                val file = File(activity.cacheDir, "clip-$it.mp4").apply { createNewFile() }
+                PlayerLibraryMedia(QueueMedia(Uri.fromFile(file).toString(), "Clip $it"))
+            }
             val reads=java.util.concurrent.atomic.AtomicInteger()
             val progressReads=java.util.concurrent.atomic.AtomicInteger()
             val positions=java.util.concurrent.atomic.AtomicReference(emptyMap<String,PositionStore.SavedPosition>())
@@ -42,8 +47,10 @@ class PlayerLibraryReturnUiTest {
                 }}
             }}
             compose.waitUntil(10_000){repository.peek("")?.entries?.size==231}
+            waitForPage()
             compose.onNodeWithTag("library-media").performScrollToNode(hasText("Next page"))
             compose.onNodeWithText("Next page").performSemanticsAction(SemanticsActions.OnClick){it()}
+            waitForPage()
             compose.onNodeWithTag("library-media").performScrollToNode(hasText("Clip 150"))
             fun scroll()=compose.onNodeWithTag("library-media").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
             val before=scroll()
@@ -61,10 +68,12 @@ class PlayerLibraryReturnUiTest {
             }
             compose.runOnIdle {shown.value=false}
             compose.runOnIdle {shown.value=true}
+            waitForPage()
             compose.onNodeWithText("Clip 150").assertIsDisplayed()
             compose.onNodeWithTag("library-loading").assertDoesNotExist()
             assertEquals(before,scroll(),0.01f)
             restoration.emulateSavedInstanceStateRestore()
+            waitForPage()
             compose.onNodeWithText("Clip 150").assertIsDisplayed()
             assertEquals(before,scroll(),0.01f)
             compose.runOnIdle {
@@ -83,5 +92,38 @@ class PlayerLibraryReturnUiTest {
             assertEquals(before,scroll(),0.01f)
             compose.onNodeWithTag("library-loading").assertDoesNotExist()
         }
+    }
+
+    @Test fun deletedFilesAreExcludedFromTheLibraryAndContinueWatching() {
+        val app = RuntimeEnvironment.getApplication()
+        PlayerUiStoreFixture(app).use {
+            val activity = Robolectric.buildActivity(MediaFilesActivity::class.java).get()
+            val present = File(app.cacheDir, "present.mp4").apply { createNewFile() }
+            val deleted = File(app.cacheDir, "deleted.mp4")
+            val presentMedia = QueueMedia(Uri.fromFile(present).toString(), "Available clip")
+            val deletedMedia = QueueMedia(Uri.fromFile(deleted).toString(), "Deleted clip")
+            val positions = listOf(presentMedia, deletedMedia).associate {
+                it.key to PositionStore.SavedPosition(45_000, 100_000, 1)
+            }
+            val repository = PlayerLibraryRepository(
+                { 0 }, { _, _ -> PlayerLibraryCatalog(listOf(PlayerLibraryMedia(presentMedia))) },
+                { listOf(deletedMedia) }, { positions }, { emptyList() },
+            )
+            compose.setContent {
+                PlayerTheme(Prefs(LocalContext.current)) {
+                    Row {
+                        PlayerVideos(activity, 0, "", false, false, PlayerLibraryFilter.ALL,
+                            PlayerLibrarySort.NAME, {}, null, null, null, {}, library = repository)
+                    }
+                }
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Available clip").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Continue watching", ignoreCase = true).assertExists()
+            compose.onAllNodesWithText("Deleted clip").assertCountEquals(0)
+        }
+    }
+
+    private fun waitForPage() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("library-loading").fetchSemanticsNodes().isEmpty() }
     }
 }

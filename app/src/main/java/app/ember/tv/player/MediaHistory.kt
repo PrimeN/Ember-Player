@@ -25,7 +25,14 @@ internal class MediaHistory(private val readValue:()->String?,private val writeV
         val next=(items.map {RecentMedia(it.uri,it.title.take(180))}.filter {valid(it)&&visible(it.uri)}+read()).distinctBy {it.uri}.take(20)
         writeValue(json.encodeToString(next))
     }
-    fun clear():Boolean=writeValue("[]")
+    fun remove(uris: Set<String>): Boolean = synchronized(lock) {
+        if (uris.isEmpty()) return@synchronized true
+        val raw = readValue()?.takeIf { it.length <= 512 * 1024 } ?: return@synchronized true
+        val previous = runCatching { json.decodeFromString<List<RecentMedia>>(raw) }.getOrNull() ?: return@synchronized false
+        val updated = previous.filterNot { it.uri in uris }
+        updated.size == previous.size || writeValue(json.encodeToString(updated))
+    }
+    fun clear():Boolean=synchronized(lock) { writeValue("[]") }
     fun purgeHidden():Boolean=writeValue(json.encodeToString(read()))
     fun moveUri(from:String,to:String,title:String):Boolean=synchronized(lock) {
         val previous=read()

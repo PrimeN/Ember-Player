@@ -190,7 +190,20 @@ internal object DeviceFiles {
     }
     fun delete(context: Context, files: List<DeviceFile>) {
         require(files.isNotEmpty() && files.none { it.directory })
-        files.forEach { check(DocumentsContract.deleteDocument(context.contentResolver, it.uri)) { "Some files could not be deleted. Refresh the folder to see what remains." } }
+        val removed = mutableSetOf<String>()
+        try {
+            files.forEach {
+                check(DocumentsContract.deleteDocument(context.contentResolver, it.uri)) {
+                    "Some files could not be deleted. Refresh the folder to see what remains."
+                }
+                removed.add(it.uri.toString())
+            }
+        } finally {
+            if (removed.isNotEmpty()) {
+                MediaAvailability.discardMissing(context, removed)
+                MediaLibraryScanner.request(context, force = true)
+            }
+        }
     }
     /** A completed copy is closed and length-checked before the original is removed. */
     fun move(context: Context, file: DeviceFile, tree: Uri, check: () -> Unit = {}): Uri {

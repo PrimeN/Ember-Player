@@ -50,6 +50,7 @@ class MediaFilesActivity:ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         openedProfile=Prefs(this).currentProfile
+        if (savedInstanceState == null) MediaLibraryScanner.request(this, onOpen = true)
         lifecycleScope.launch { app.ember.player.checkPlayerUpdateOnStart(this@MediaFilesActivity) }
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         setContent {

@@ -26,7 +26,7 @@ internal object MediaLibraryScanner {
         .digest(folders.map {it.uri+":"+PrivateMedia.hidden(it.uri)}.sorted().joinToString("\n").toByteArray())
         .joinToString(""){"%02x".format(it)}
     internal fun stale(now:Long,last:Long,saved:String?,current:String)=last<=0 || now<last || now-last>=MAX_AGE || saved!=current
-    fun request(context:Context,force:Boolean=false):Job {
+    fun request(context:Context,force:Boolean=false,onOpen:Boolean=false):Job {
         val app=context.applicationContext
         return scope.launch {
             try {
@@ -34,7 +34,7 @@ internal object MediaLibraryScanner {
                 val signature=fingerprint(folders)
                 synchronized(lock) {
                     val saved=app.getSharedPreferences("libraryScan",Context.MODE_PRIVATE)
-                    if(!force && !stale(System.currentTimeMillis(),saved.getLong("completed",0),saved.getString("roots",null),signature) &&
+                    if(!force && !onOpen && !stale(System.currentTimeMillis(),saved.getLong("completed",0),saved.getString("roots",null),signature) &&
                         (folders.isEmpty() || app.getDatabasePath("media-library.db").exists()))return@synchronized
                     val scheduler=app.getSystemService(JobScheduler::class.java)
                     if(!force && scheduler.getPendingJob(JOB_ID)!=null)return@synchronized
@@ -71,9 +71,12 @@ class MediaLibraryScanJob:JobService() {
                 result=withContext(Dispatchers.IO) {
                     val folders=DeviceFolders(this@MediaLibraryScanJob).readForDisplay()
                     if(folders.isNotEmpty() || getDatabasePath("media-library.db").exists()) {
-                        MediaLibrary(this@MediaLibraryScanJob).use {index->index.refresh(folders,{ensureActive()}) {count->
-                            MediaLibraryScanner.state.update {it.copy(scanned=count)}
-                        }}
+                        val complete = MediaLibrary(this@MediaLibraryScanJob).use { index ->
+                            index.refresh(folders, { ensureActive() }, removed = { missing ->
+                                MediaAvailability.discardMissing(this@MediaLibraryScanJob, missing)
+                            }) { count -> MediaLibraryScanner.state.update { it.copy(scanned = count) } }
+                        }
+                        if (!complete) return@withContext ScanResult.FAILED
                     }
                     ensureActive()
                     MediaLibraryScanner.completed(this@MediaLibraryScanJob,folders)

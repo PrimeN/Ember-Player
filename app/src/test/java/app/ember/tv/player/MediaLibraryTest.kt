@@ -38,12 +38,15 @@ class MediaLibraryTest {
         var protectVideo=false
         MediaLibrary(app,{database()},{roots},{protectVideo&&it.endsWith("/video")}).use {index->
             index.refresh(roots,{}, {})
-            assertEquals(1,index.search("video").entries.size)
+            val video = index.search("video").entries.single()
             assertTrue(index.search("notes").entries.isEmpty())
             protectVideo=true;assertTrue(index.search("video").entries.isEmpty())
             protectVideo=false
             provider.children=listOf("hidden")
-            index.refresh(roots,{}, {})
+            val missing = mutableSetOf<String>()
+            val offline = DeviceFolder("content://offline.files/tree/offline", "Offline")
+            assertFalse(index.refresh(listOf(offline) + roots, {}, { missing.addAll(it) }, {}))
+            assertEquals(setOf(video.uri), missing)
             assertTrue(index.search("video").entries.isEmpty())
             assertEquals(1,index.search("hidden").entries.size)
             roots.clear();assertTrue(index.search("").entries.isEmpty())

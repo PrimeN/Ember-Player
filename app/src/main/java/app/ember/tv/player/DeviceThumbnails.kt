@@ -7,6 +7,9 @@ import android.os.CancellationSignal
 import android.os.SystemClock
 import android.util.LruCache
 import android.util.Size
+import app.ember.player.PrivateMedia
+import app.ember.tv.data.CacheKind
+import app.ember.tv.data.CachePolicy
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -17,15 +20,36 @@ import kotlin.math.roundToInt
 
 internal data class BrowserPreview(val bitmap:Bitmap?=null,val duration:Long=0)
 
-/** Browser artwork stays in bounded RAM and cannot be restored by a read finishing after lock. */
+/** Local public previews have a disk cache. Private and remote previews stay in RAM. */
 internal object DeviceThumbnails {
-    private val memory=object:LruCache<String,BrowserPreview>(8*1024*1024) {
-        override fun sizeOf(key:String,value:BrowserPreview)=128+(value.bitmap?.allocationByteCount ?: 0)
+    private data class CachedPreview(val preview: BrowserPreview, val at: Long, val uri: String?)
+    private val memory=object:LruCache<String,CachedPreview>(8*1024*1024) {
+        override fun sizeOf(key:String,value:CachedPreview)=128+(value.preview.bitmap?.allocationByteCount ?: 0)
     }
     private val lock=Any()
     private val gate=Semaphore(2)
     private val generation=AtomicLong()
     fun clear()=synchronized(lock){generation.incrementAndGet();memory.evictAll()}
+    fun clearDisk(context: Context): Boolean = synchronized(lock) {
+        clear()
+        DeviceThumbnailDisk.clear(context)
+    }
+    fun prune(context: Context) = synchronized(lock) { DeviceThumbnailDisk.prune(context) }
+    fun forget(context: Context, uris: Set<String>) {
+        if (uris.isEmpty()) return
+        synchronized(lock) {
+            generation.incrementAndGet()
+            memory.snapshot().forEach { (key, entry) -> if (entry.uri in uris) memory.remove(key) }
+            DeviceThumbnailDisk.forget(context, uris)
+        }
+    }
+
+    private fun inMemory(key: String): BrowserPreview? = memory.get(key)?.let {
+        if (CachePolicy.fresh(CacheKind.IMAGES, it.at)) it.preview else {
+            memory.remove(key)
+            null
+        }
+    }
     fun audio(name:String)=name.substringBefore('?').substringAfterLast('.').lowercase(java.util.Locale.ROOT) in
         setOf("mp3","flac","aac","m4a","ogg","opus","wav","wma","aiff","aif","ac3","eac3","dts","mka","ape","alac","amr")
 
@@ -58,24 +82,43 @@ internal object DeviceThumbnails {
         return BrowserPreview(frame,duration)
     }
 
-    private suspend fun cached(key:String,audio:Boolean,allowed:()->Boolean,load:()->BrowserPreview):BrowserPreview {
-        if(!allowed())return BrowserPreview()
-        val visit=generation.get()
-        synchronized(lock) {if(visit==generation.get()&&allowed())memory.get(key)?.let {return it}}
-        return gate.withPermit {withContext(Dispatchers.IO) {
+    private suspend fun cached(
+        key: String, audio: Boolean, allowed: () -> Boolean,
+        context: Context? = null, uri: String? = null, load: () -> BrowserPreview,
+    ): BrowserPreview = withContext(Dispatchers.IO) {
+        if (!allowed()) return@withContext BrowserPreview()
+        val visit = generation.get()
+        synchronized(lock) {
+            if (generation.get() == visit && allowed()) inMemory(key)?.let { return@withContext it }
+        }
+        gate.withPermit {
             ensureActive()
-            if(visit!=generation.get()||!allowed())return@withContext BrowserPreview()
-            val result=memory.get(key) ?: try {load()}catch(e:CancellationException){throw e}catch(_:Exception){BrowserPreview()}
+            if (visit != generation.get() || !allowed()) return@withPermit BrowserPreview()
+            synchronized(lock) {
+                if (generation.get() == visit && allowed()) inMemory(key)?.let { return@withPermit it }
+            }
+            val disk = if (context != null && uri != null && !PrivateMedia.hidden(uri)) synchronized(lock) {
+                DeviceThumbnailDisk.read(context, uri, key)
+            } else null
+            val result = disk?.preview ?: try { load() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { BrowserPreview() }
+            val encoded = if (disk == null && context != null && uri != null && !PrivateMedia.hidden(uri))
+                DeviceThumbnailDisk.encode(result) else null
             ensureActive()
-            synchronized(lock){
-                if(visit!=generation.get()||!allowed())BrowserPreview()
+            synchronized(lock) {
+                if (visit != generation.get() || !allowed()) BrowserPreview()
                 else {
-                    // A transient codec, provider or network failure can be retried on the next visit.
-                    if(result.bitmap!=null || (audio&&result.duration>0))memory.put(key,result)
+                    // Empty failures can be retried on a later visit.
+                    if (result.bitmap != null || (audio && result.duration > 0)) {
+                        memory.put(key, CachedPreview(result, disk?.at ?: System.currentTimeMillis(), uri))
+                    }
+                    if (encoded != null && context != null && uri != null && !PrivateMedia.hidden(uri))
+                        DeviceThumbnailDisk.write(context, uri, key, encoded)
                     result
                 }
             }
-        }}
+        }
     }
 
     suspend fun preview(context:Context,file:DeviceFile,requestedWidth:Int=160,allowed:()->Boolean={true}):BrowserPreview {
@@ -83,7 +126,7 @@ internal object DeviceThumbnails {
         val width=requestedWidth.coerceIn(160,320)
         val audio=file.mime.startsWith("audio/")||audio(file.name)
         val key="${file.uri}|${file.modified}|${file.size}|$width|$audio"
-        return cached(key,audio,allowed) {
+        return cached(key,audio,allowed,context,file.uri.toString()) {
             val preview=runCatching {
                 MediaMetadataRetriever().use {retriever->
                     if(file.uri.scheme=="file") retriever.setDataSource(requireNotNull(file.uri.path))

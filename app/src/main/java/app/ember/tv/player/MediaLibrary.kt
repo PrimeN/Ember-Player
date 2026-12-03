@@ -40,7 +40,10 @@ internal class MediaLibrary(context:Context,
         db.query("PRAGMA secure_delete=ON").use {it.moveToFirst()}
         db.query("PRAGMA busy_timeout=5000").use {it.moveToFirst()}
     }
-    fun refresh(folders:List<DeviceFolder>,check:()->Unit,progress:(Int)->Unit) {
+    fun refresh(folders: List<DeviceFolder>, check: () -> Unit, progress: (Int) -> Unit): Boolean =
+        refresh(folders, check, {}, progress)
+
+    fun refresh(folders: List<DeviceFolder>, check: () -> Unit, removed: (Set<String>) -> Unit, progress: (Int) -> Unit): Boolean {
         try {
             val roots=folders.filterNot {hidden(it.uri)}
             val signature=digest(roots.map {it.uri}.sorted().joinToString("\n")+PrivateMedia.libraryVisibility.toString())
@@ -54,7 +57,8 @@ internal class MediaLibrary(context:Context,
             db.query("SELECT DISTINCT root FROM media").use {while(it.moveToNext())if(it.getString(0) !in known)removed+=it.getString(0)}
             removed.forEach {db.execSQL("DELETE FROM media WHERE root=?",arrayOf(it))}
             var count=0
-            for(folder in roots) {
+            var allReachable = true
+            roots@ for(folder in roots) {
                 check()
                 val root=digest(folder.uri);val tree=Uri.parse(folder.uri)
                 var complete=false
@@ -72,7 +76,11 @@ internal class MediaLibrary(context:Context,
                     val pending=db.query("SELECT id,path,offset FROM scan_queue WHERE root=? AND done=0 ORDER BY id LIMIT 1",arrayOf(root)).use {
                         if(it.moveToFirst())Triple(it.getLong(0),it.getString(1),it.getInt(2)) else null
                     } ?: break
-                    val page=DeviceFiles.list(app,tree,Uri.parse(pending.second),pending.third,check)
+                    val page = try { DeviceFiles.list(app, tree, Uri.parse(pending.second), pending.third, check) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: java.io.IOException) { allReachable = false; continue@roots }
+                    catch (_: SecurityException) { allReachable = false; continue@roots }
+                    catch (_: IllegalArgumentException) { allReachable = false; continue@roots }
                     transaction {
                         for(file in page.entries) {
                             check();if(hidden(file.uri.toString()))continue
@@ -98,13 +106,22 @@ internal class MediaLibrary(context:Context,
                     progress(count)
                 }
                 check()
+                val missing = mutableSetOf<String>()
                 transaction {
+                    db.query("SELECT uri FROM media WHERE root=? AND generation<>?", arrayOf(root,generation)).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val uri = cursor.getString(0)
+                            if (!hidden(uri)) missing.add(uri)
+                        }
+                    }
                     db.execSQL("DELETE FROM media WHERE root=? AND generation<>?",arrayOf(root,generation))
                     db.execSQL("UPDATE scan_roots SET complete=1 WHERE root=?",arrayOf(root))
                 }
+                if (missing.isNotEmpty()) removed(missing)
             }
             check()
             transaction {db.execSQL("DELETE FROM scan_queue");db.execSQL("DELETE FROM scan_roots");db.execSQL("DELETE FROM scan_session")}
+            return allReachable
         } finally {revision.incrementAndGet()}
     }
     private inline fun transaction(block:()->Unit) {

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Refresh saved media folders when Ember Player opens. Remove deleted files from the library and playback history, and check local files before opening playback.
+- Keep local thumbnails in a disk cache for faster browsing. Remove previews for deleted media and expire old thumbnails using the image-cache setting.
+
 - Show settings directly in their categories with icon-labeled groups and an Advanced settings switch. Preview each playback layout before choosing it. Split About into About, Legal and Updates pages.
 - Make the shader profile editor more compact, add an OLED true-black theme and center the library shortcuts on TV.
 - Retry a reclaimed hardware codec on the same playback route and keep decoder memory through recovery. Reuse ASS overlay bitmaps during animations.
