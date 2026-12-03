@@ -4,6 +4,10 @@
 
 - Show settings directly in their categories with icon-labeled groups and an Advanced settings switch. Preview each playback layout before choosing it. Split About into About, Legal and Updates pages.
 - Make the shader profile editor more compact, add an OLED true-black theme and center the library shortcuts on TV.
+- Retry a reclaimed hardware codec on the same playback route and keep decoder memory through recovery. Reuse ASS overlay bitmaps during animations.
+- Start supported local IAMF and MPEG-H tracks in mpv while decoding continues on devices that support seekable proxy descriptors.
+- Install verified updates through Android’s package sessions, report progress and results, and remove previous versions’ cached update files at startup.
+- Use theme colors for TV shortcuts and show advanced settings in search when Advanced settings is enabled.
 
 ## [1.0.2]
 

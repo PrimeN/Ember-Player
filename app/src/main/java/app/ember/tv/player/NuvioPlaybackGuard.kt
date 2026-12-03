@@ -17,6 +17,8 @@ import app.ember.tv.player.nuvio.PlayerErrorRecoveryPolicy.Rung
 import app.ember.tv.player.nuvio.PlayerFreezeRecoveryPolicy
 import app.ember.tv.player.nuvio.PlayerStallWatchdogPolicy
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -27,6 +29,9 @@ import kotlinx.coroutines.launch
 internal class NuvioPlaybackGuard {
     var url: String? = null
     var firstFrame = false
+    var reclaimedRetries = 0
+    var reclaimJob: kotlinx.coroutines.Job? = null
+    val unconfirmedDecoders = linkedSetOf<Pair<androidx.media3.common.Format, String>>()
     var readyAtMs = 0L
     var autoRetries = 0
     var recoveries = 0
@@ -50,6 +55,10 @@ internal class NuvioPlaybackGuard {
     var lateResyncFailed = false
 
     fun reset(newUrl: String?) {
+        reclaimJob?.cancel()
+        reclaimJob = null
+        reclaimedRetries = 0
+        unconfirmedDecoders.clear()
         url = newUrl; firstFrame = false; readyAtMs = 0L; autoRetries = 0; recoveries = 0
         rangeRetried = false; mpvHopUsed = false; liveEdgeFixes = 0; blackRebuildDone = false; firstFrameHandled = false
         stallBuffered = C.TIME_UNSET; stallSinceMs = 0L
@@ -74,7 +83,13 @@ private fun PlayerActivity.guardFor(): NuvioPlaybackGuard {
 /** Player events the guard needs: the first frame and READY. */
 @OptIn(UnstableApi::class)
 internal fun PlayerActivity.nuvioGuardListener(): Player.Listener = object : Player.Listener {
-    override fun onRenderedFirstFrame() { guardFor().firstFrame = true }
+    override fun onRenderedFirstFrame() {
+        guardFor().apply {
+            firstFrame = true
+            reclaimedRetries = 0
+            unconfirmedDecoders.clear()
+        }
+    }
     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { nuvioTrackFallback(tracks) }
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK) nuvioWatchLateVideo()
@@ -83,6 +98,34 @@ internal fun PlayerActivity.nuvioGuardListener(): Player.Listener = object : Pla
         val g = guardFor()
         if (state == Player.STATE_READY && g.readyAtMs == 0L) g.readyAtMs = SystemClock.elapsedRealtime()
     }
+}
+
+/** A codec reclaimed by Android can be acquired again without changing the decoder route. */
+@OptIn(UnstableApi::class)
+internal fun PlayerActivity.retryReclaimedDecoder(error: PlaybackException): Boolean {
+    if (PlaybackFailureClassifier.classify(error) != PlaybackFailure.DECODER_RECLAIMED ||
+        playbackEngine?.compatibility != null) return false
+    val p = player ?: return false
+    val g = guardFor()
+    if (g.reclaimJob?.isActive == true) return true
+    if (g.reclaimedRetries >= NuvioPlaybackGuard.MAX_AUTO_RETRIES) return false
+    cancelRecovery()
+    val at = p.currentPosition
+    val visit = playbackVisit
+    val media = p.currentMediaItem
+    g.reclaimJob = lifecycleScope.launch {
+        // Background attempts would compete for the same codec again. PiP stays STARTED.
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+        delay(500L * (g.reclaimedRetries + 1))
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+        g.reclaimJob = null
+        if (player === p && playbackVisit == visit && p.currentMediaItem == media &&
+            p.playerError?.errorCode == error.errorCode) {
+            g.reclaimedRetries++
+            p.reprepareAt(at)
+        }
+    }
+    return true
 }
 
 /** Nuvio's onPlayerError ladder. True when a rung took the error. */

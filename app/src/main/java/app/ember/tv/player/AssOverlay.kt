@@ -1,25 +1,16 @@
 package app.ember.tv.player
 
-import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
-import androidx.media3.common.C
-import androidx.media3.common.Format
-import androidx.media3.common.MimeTypes
+import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
-import androidx.media3.common.util.Clock
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.decoder.DecoderInputBuffer
-import androidx.media3.exoplayer.FormatHolder
-import androidx.media3.exoplayer.Renderer
-import androidx.media3.exoplayer.RendererConfiguration
-import androidx.media3.exoplayer.analytics.PlayerId
-import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.SampleStream
 import androidx.media3.exoplayer.text.TextOutput
 
 internal fun authoredAssEnabled(authoredStyles: Boolean, systemStyle: Boolean): Boolean =
@@ -33,7 +24,7 @@ internal fun nativeAssAvailable(): Boolean = runCatching { com.nuvio.tv.libass.A
  * (nuvio-libass's bitmap path): one full-frame picture cue per change.
  */
 @OptIn(UnstableApi::class)
-internal class AssOverlay(context: Context, script: String, output: TextOutput, private val onFailure: () -> Unit) : AutoCloseable {
+internal class AssOverlay(script: String, output: TextOutput, private val onFailure: () -> Unit) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("ember-ass").apply { start() }
     private val worker = Handler(thread.looper)
@@ -44,19 +35,22 @@ internal class AssOverlay(context: Context, script: String, output: TextOutput, 
     private var track: com.nuvio.tv.libass.AssTrack? = null
     private var render: com.nuvio.tv.libass.AssRender? = null
     private var frameSize = Size.UNKNOWN
+    private var front: Bitmap? = null
+    private var back: Bitmap? = null
+    private var showing = false
+    @Volatile private var awaitingPresentation = false
 
     init {
         NativePlayerFiles.requirePrepared()
         worker.post {
             if (closed) return@post
             useRenderer {
-                val library = com.nuvio.tv.libass.Ass()
-                val t = library.createTrack()
+                val library = com.nuvio.tv.libass.Ass().also { ass = it }
+                val t = library.createTrack().also { track = it }
                 val bytes = script.toByteArray(Charsets.UTF_8)
                 t.readBuffer(bytes, 0, bytes.size)
-                val r = library.createRender()
+                val r = library.createRender().also { render = it }
                 r.setTrack(t)
-                ass = library; track = t; render = r
             }
         }
     }
@@ -68,31 +62,48 @@ internal class AssOverlay(context: Context, script: String, output: TextOutput, 
     }
 
     private fun render(timeUs: Long, size: Size) {
-        if (closed) return
+        if (closed || awaitingPresentation) return
         val r = render ?: return
         useRenderer {
+            val scale = minOf(1f, 1080f / size.height)
+            val width = (size.width * scale).toInt().coerceAtLeast(1)
+            val height = (size.height * scale).toInt().coerceAtLeast(1)
             val resized = size != frameSize
             if (resized) {
                 frameSize = size
                 r.setStorageSize(size.width, size.height)
-                r.setFrameSize(size.width, size.height)
+                r.setFrameSize(width, height)
             }
-            // Drawn at most at 1080p height; the cue scales it to the screen.
-            val scale = minOf(1f, 1080f / size.height)
-            val bitmap = android.graphics.Bitmap.createBitmap((size.width * scale).toInt().coerceAtLeast(1),
-                (size.height * scale).toInt().coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
-            if (scale < 1f) r.setFrameSize(bitmap.width, bitmap.height)
+            val bitmap = back?.takeIf { it.width == width && it.height == height } ?: run {
+                back?.recycle()
+                back = null
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { back = it }
+            }
+            bitmap.eraseColor(Color.TRANSPARENT)
             val changed = r.renderFrameBitmap(timeUs / 1000L, bitmap)
-            if (changed == 0 && !resized) { bitmap.recycle(); return@useRenderer }
-            val cues = if (changed < 0) emptyList() else listOf(
-                androidx.media3.common.text.Cue.Builder()
+            if (changed == 0 && !resized) return@useRenderer
+            if (changed < 0 && !showing) return@useRenderer
+            val cues = if (changed < 0) emptyList() else {
+                back = front
+                front = bitmap
+                listOf(Cue.Builder()
                     .setBitmap(bitmap)
-                    .setPosition(0f).setPositionAnchor(androidx.media3.common.text.Cue.ANCHOR_TYPE_START)
-                    .setLine(0f, androidx.media3.common.text.Cue.LINE_TYPE_FRACTION).setLineAnchor(androidx.media3.common.text.Cue.ANCHOR_TYPE_START)
+                    .setPosition(0f).setPositionAnchor(Cue.ANCHOR_TYPE_START)
+                    .setLine(0f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_START)
                     .setSize(1f).setBitmapHeight(1f)
-                    .build()
-            )
-            main.post { if (!closed) out.onCues(CueGroup(cues, timeUs)) }
+                    .build())
+            }
+            showing = cues.isNotEmpty()
+            awaitingPresentation = true
+            main.post {
+                try {
+                    if (!closed) out.onCues(CueGroup(cues, timeUs))
+                } finally {
+                    // SubtitleEngine uses a software layer, so the previous cue's pixels
+                    // are no longer read once the main thread replaces it.
+                    awaitingPresentation = false
+                }
+            }
         }
     }
 
@@ -110,46 +121,20 @@ internal class AssOverlay(context: Context, script: String, output: TextOutput, 
         if (closed) return
         closed = true
         worker.removeCallbacksAndMessages(frameToken)
-        worker.post {
-            try {
-                render?.release(); track?.release(); ass?.release()
-            } finally {
-                render = null; track = null; ass = null
-                thread.quitSafely()
+        fun clearAndRelease() {
+            out.onCues(CueGroup.EMPTY_TIME_ZERO)
+            worker.post {
+                try {
+                    render?.release(); track?.release(); ass?.release()
+                } finally {
+                    front?.recycle()
+                    back?.recycle()
+                    front = null; back = null
+                    render = null; track = null; ass = null
+                    thread.quitSafely()
+                }
             }
         }
-    }
-}
-
-/** One complete ASS script at time zero. libass reads event timestamps from the script itself. */
-@OptIn(UnstableApi::class)
-internal class AssScriptStream(private val format: Format, private val script: ByteArray) : SampleStream {
-    private var sentFormat = false
-    private var sentScript = false
-
-    fun rewind() { sentScript = false }
-
-    override fun isReady() = true
-    override fun maybeThrowError() = Unit
-    override fun skipData(positionUs: Long) = 0
-
-    override fun readData(holder: FormatHolder, buffer: DecoderInputBuffer, readFlags: Int): Int {
-        if (!sentFormat || readFlags and SampleStream.FLAG_REQUIRE_FORMAT != 0) {
-            holder.format = format
-            sentFormat = true
-            return C.RESULT_FORMAT_READ
-        }
-        if (sentScript) {
-            buffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
-        } else {
-            buffer.timeUs = 0
-            buffer.addFlag(C.BUFFER_FLAG_KEY_FRAME)
-            if (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA == 0) {
-                buffer.ensureSpaceForWrite(script.size)
-                buffer.data?.put(script)
-            }
-            if (readFlags and SampleStream.FLAG_PEEK == 0) sentScript = true
-        }
-        return C.RESULT_BUFFER_READ
+        if (Looper.myLooper() == main.looper) clearAndRelease() else main.post { clearAndRelease() }
     }
 }

@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import app.ember.tv.BuildConfig
 import app.ember.tv.data.boundedText
 import app.ember.tv.data.withResponse
@@ -25,8 +24,6 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-
-class PlayerUpdateFileProvider : FileProvider()
 
 internal data class PlayerRelease(
     val version: String, val notes: String, val asset: HttpUrl, val bytes: Long, val sha256: String,
@@ -133,7 +130,7 @@ internal object PlayerUpdater {
     suspend fun download(context: Context, release: PlayerRelease, progress: (Float) -> Unit): File =
         downloadLock.withLock {
             withContext(Dispatchers.IO) {
-                val dir = File(context.cacheDir, "player-update")
+                val dir = updateCache(context)
                 val verified = File(dir, "verified").apply { mkdirs() }
                 val apk = File(verified, "${release.sha256}.apk")
                 val partial = File(dir, "download.part")
@@ -231,9 +228,14 @@ internal object PlayerUpdater {
         runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", context.packageName, null))) }.isSuccess ||
             runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }.isSuccess
 
-    fun installIntent(context: Context, apk: File): Intent {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
-        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, apkMime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    private fun updateCache(context: Context): File =
+        File(File(context.cacheDir, "player-update"), BuildConfig.VERSION_CODE.toString())
+
+    suspend fun clearPreviousDownloads(context: Context) = downloadLock.withLock {
+        withContext(Dispatchers.IO) {
+            val current = updateCache(context)
+            current.parentFile?.listFiles()?.filter { it != current }?.forEach { it.deleteRecursively() }
+        }
     }
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }

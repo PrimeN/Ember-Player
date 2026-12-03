@@ -3,12 +3,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Media3 handles controller voice searches through MediaLibrarySession callbacks. -->
     <application tools:ignore="MissingIntentFilterForMediaSearch">
-        <provider
-            android:name="app.ember.player.PlayerUpdateFileProvider"
-            android:authorities="${applicationId}.updates"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
-        </provider>
+        <receiver android:name="app.ember.player.PlayerUpdateInstallReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

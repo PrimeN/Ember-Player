@@ -10,7 +10,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializa
 
 internal enum class PlaybackFailure(val changesDecoder: Boolean = false, val changesCore: Boolean = false) {
     VIDEO_DECODER_INIT(true, true), VIDEO_DECODER_RUNTIME(true, true), AUDIO_DECODER(true, true),
-    AUDIO_OUTPUT, UNSUPPORTED_FORMAT(true, true), EXTRACTOR(changesCore = true),
+    DECODER_RECLAIMED, AUDIO_OUTPUT, UNSUPPORTED_FORMAT(true, true), EXTRACTOR(changesCore = true),
     NETWORK, AUTHENTICATION, SOURCE_MISSING, SOURCE_ACCESS, HTTP_REJECTED, DRM, GPU_RENDERER, UNKNOWN,
 }
 
@@ -51,7 +51,8 @@ internal object PlaybackFailureClassifier {
     fun classify(code: Int, mime: String? = null): PlaybackFailure = when (code) {
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ->
             if (MimeTypes.isAudio(mime)) PlaybackFailure.AUDIO_DECODER else PlaybackFailure.VIDEO_DECODER_INIT
-        PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ->
+        PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> PlaybackFailure.DECODER_RECLAIMED
+        PlaybackException.ERROR_CODE_DECODING_FAILED ->
             if (MimeTypes.isAudio(mime)) PlaybackFailure.AUDIO_DECODER else PlaybackFailure.VIDEO_DECODER_RUNTIME
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES -> PlaybackFailure.UNSUPPORTED_FORMAT
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,

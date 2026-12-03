@@ -5,7 +5,7 @@ Ember Player runs on Android phones, tablets and TVs. See the [library and setti
 ## Playback
 
 - **Two playback cores:** Launcher’s Media3 fork and mpv, each available as a manually selected playback core, with automatic recovery where available. The player explains automatic core choices and renderer recovery. mpv exposes source-provided programs, HLS quality variants and editions; seekable video keeps its position when switching. The selected program follows background audio handoff and return to the player.
-- **Software audio:** AC-3, E-AC-3, DTS, TrueHD and other common formats are bundled. Media3 can decode supported MPEG-H streams to stereo PCM and play unencrypted IAMF in MP4 with Opus, FLAC or PCM. For supported tracks in seekable local MP4-family files, mpv can use the bundled decoders to prepare a temporary PCM track. AAC-based IAMF, encrypted tracks and private media are outside that mpv conversion path. Decoder and audio-output details appear in playback diagnostics.
+- **Software audio:** AC-3, E-AC-3, DTS, TrueHD and other common formats are bundled. Media3 can decode supported MPEG-H streams to stereo PCM and play unencrypted IAMF in MP4 with Opus, FLAC or PCM. For supported tracks in seekable local MP4-family files, mpv can use the bundled decoders to prepare a temporary PCM track. With a known duration and a working Android proxy descriptor, playback can start while decoding continues. AAC-based IAMF, encrypted tracks and private media are outside that mpv conversion path. Decoder and audio-output details appear in playback diagnostics.
 - **Automatic core choices:** known filenames guide opaque file URLs, and successful playback choices are remembered privately for seven days. Reset them in Settings with Reset decoder memory. Explicit core selections take priority. Supported RTMPS and SRTP streams open directly in mpv.
 - **Player interfaces:** Glass, Ember, Basic and Streaming controls.
 - **Files and USB:** select media through Android's document picker, including multiple files for a playback queue.
@@ -67,12 +67,14 @@ Format support depends on the core, device decoders, audio output and display. H
 
 In GitHub builds, go to **Settings → About → Updates** to check for a newer
 stable release, read its release notes, and start the download. Android asks
-before installing the verified update. You can turn off the daily automatic
+before installing the verified update. The Updates page shows installation
+progress and results. Cached downloads are removed when the new version starts. You can turn off the daily automatic
 check on the same screen. Google Play builds update through Play.
 
 GitHub builds also offer **Beta / test builds** under **Settings → About →
 Updates**. It checks successful signed Actions builds from the beta branch.
 The app verifies the archive checksum and the APK’s signing certificate before
 opening Android’s installer. Test artifacts expire after seven days and are
-downloaded through nightly.link. Turning the option off checks for the next
+downloaded through nightly.link, a third-party service. Beta downloads can fail
+if that service is unavailable. Turning the option off checks for the next
 installable stable release.

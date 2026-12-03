@@ -15,6 +15,7 @@ class PlayerApplication:Application(),ImageLoaderFactory {
         scope.launch {runCatching {app.ember.tv.player.NativePlayerFiles.await(this@PlayerApplication)}}
         Net.init(this)
         CacheManagement.init(this)
+        if (app.ember.tv.BuildConfig.GITHUB_UPDATER) scope.launch { PlayerUpdater.clearPreviousDownloads(this@PlayerApplication) }
         scope.launch {app.ember.tv.player.PlaybackStateRetention.prune(this@PlayerApplication)}
         scope.launch {ApiKeys.init(this@PlayerApplication)}
         app.ember.tv.player.MediaLibraryScanner.request(this)

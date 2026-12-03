@@ -76,16 +76,19 @@ class SubtitleEngine internal constructor(
         nativeOutput = false
         lastShown = null
         view.setCues(emptyList())
+        view.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
         if (script != null && nativeAssAvailable()) {
+            view.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
             val output = object : androidx.media3.exoplayer.text.TextOutput {
                 override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                     if (cueGroup.cues.any { it.bitmap != null }) nativeOutput = true
                     if (nativeOutput) view.setCues(cueGroup.cues)
                 }
             }
-            assOverlay = AssOverlay(view.context, script, output) {
+            assOverlay = AssOverlay(script, output) {
                 assOverlay?.close()
                 assOverlay = null
+                view.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
                 onAnimationChanged(false)
                 nativeOutput = false
                 lastShown = null
@@ -119,6 +122,7 @@ class SubtitleEngine internal constructor(
         assOverlay?.close()
         assOverlay = null
         assScript = null
+        view.setLayerType(android.view.View.LAYER_TYPE_NONE, null)
         onAnimationChanged(false)
         nativeOutput = false
         visibleText=""

@@ -69,5 +69,6 @@ internal object PlayerSettingsIndex {
             keywords = R.string.player_updates_search),
     )
 
-    fun search(query: String, resources: Resources) = sections.filter { it.matches(query, resources) }
+    fun search(query: String, resources: Resources, includeAdvanced: Boolean = true) =
+        sections.filter { (includeAdvanced || !it.advanced) && it.matches(query, resources) }
 }

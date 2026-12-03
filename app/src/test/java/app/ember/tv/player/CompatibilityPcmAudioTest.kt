@@ -41,6 +41,29 @@ class CompatibilityPcmAudioTest {
         assertEquals(2, CompatibilityPcmAudio.choose(listOf(first, second, french), null, listOf("fr")))
     }
 
+    @Test fun streamingWaveKeepsItsAdvertisedSizeAndSamplePositions() {
+        val output = File.createTempFile("ember-stream-test", ".wav")
+        try {
+            RandomAccessFile(output, "rw").use { file ->
+                val writer = CompatibilityWaveWriter(file)
+                writer.append(ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4)), 8_000, 1, 0)
+                val size = writer.streamSize(500)!!
+                writer.startStreaming(size)
+                assertEquals(48L, file.length())
+                assertEquals(48L, writer.writtenBytes)
+                writer.append(ByteBuffer.wrap(byteArrayOf(5, 6, 7, 8, 9, 10)), 8_000, 1, 250)
+                assertTrue(writer.streamFull)
+                writer.finishStreaming()
+                assertEquals(size, file.length())
+            }
+            val bytes = output.readBytes()
+            assertEquals(8, ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(40))
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8), bytes.copyOfRange(44, bytes.size))
+        } finally {
+            output.delete()
+        }
+    }
+
     @Test fun waveWriterAlignsTimestampsAndWritesSeekablePcmHeader() {
         val output = File.createTempFile("ember-test", ".wav")
         try {

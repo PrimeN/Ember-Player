@@ -267,7 +267,7 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
                 try {
                     withContext(Dispatchers.IO) {
                         prepared = try {
-                            CompatibilityPcmAudio.prepare(context, value, requested, source.audioLanguages)
+                            CompatibilityPcmAudio.prepare(audioPreparation, context, value, requested, source.audioLanguages)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -690,7 +690,23 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
     override fun handleSetPlaybackParameters(playbackParameters:PlaybackParameters):ListenableFuture<*> {playback=playbackParameters;setDouble("speed",playback.speed.toDouble());return done()}
     override fun handleSetRepeatMode(repeatMode:Int):ListenableFuture<*> {repeat=repeatMode;return done()}
     override fun handleSetVolume(volume:Float):ListenableFuture<*> {gain=volume;setDouble("volume",volume*100.0*boostGain);return done()}
-    override fun handleStop():ListenableFuture<*> {fileGeneration++;fileEvents.started();pcmJob?.cancel();pcmJob=null;pendingLoad=null;resetPicture();stopping=true;wanted=false;status=Player.STATE_IDLE;busy=false;command(arrayOf("stop"));return done()}
+    override fun handleStop(): ListenableFuture<*> {
+        fileGeneration++
+        fileEvents.started()
+        pcmJob?.cancel()
+        pcmJob = null
+        pcmAudio?.close()
+        pcmAudio = null
+        pcmChecked = false
+        pendingLoad = null
+        resetPicture()
+        stopping = true
+        wanted = false
+        status = Player.STATE_IDLE
+        busy = false
+        command(arrayOf("stop"))
+        return done()
+    }
     override fun handleSetVideoOutput(videoOutput:Any):ListenableFuture<*> {
         if (output === videoOutput) return done()
         handleClearVideoOutput(null)
@@ -901,6 +917,7 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
         hdrSurface.close()
         val pcm = pcmAudio
         pcmAudio = null
+        pcm?.interrupt()
         surfaceGeneration++
         clearViewCallbacks()
         handler.removeCallbacksAndMessages(null)

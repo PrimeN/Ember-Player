@@ -16,6 +16,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class PlaybackFailureClassifierTest {
+    @Test fun reclaimedCodecKeepsTheCurrentDecoderAndCore() {
+        for (mime in listOf("video/hevc", "audio/aac", null)) {
+            val failure = PlaybackFailureClassifier.classify(E.ERROR_CODE_DECODING_RESOURCES_RECLAIMED, mime)
+            assertEquals(PlaybackFailure.DECODER_RECLAIMED, failure)
+            assertFalse(failure.changesDecoder)
+            assertFalse(PlaybackRoutePlanner.canSwitchCore(failure, true, false))
+        }
+    }
+
     @Test fun externalFailuresNeverChangeDecoderOrCore() {
         for(code in listOf(E.ERROR_CODE_IO_BAD_HTTP_STATUS,E.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
             E.ERROR_CODE_DRM_LICENSE_EXPIRED,E.ERROR_CODE_IO_FILE_NOT_FOUND,E.ERROR_CODE_AUTHENTICATION_EXPIRED)) {

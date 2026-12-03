@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -39,8 +40,9 @@ internal fun LibraryShortcuts(open: (PlayerLibraryDestination) -> Unit) {
             Box(Modifier.fillMaxWidth().testTag("tv-library-shortcuts"), contentAlignment = Alignment.Center) {
                 Row(Modifier.widthIn(max = 740.dp).fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    shortcutDestinations.forEach { (destination, accent) ->
-                        TvLibraryShortcut(destination, accent, Modifier.weight(1f)) { open(destination) }
+                    val light = MaterialTheme.colorScheme.surface.luminance() > .5f
+                    shortcutDestinations.forEach { (destination, accent, darkAccent) ->
+                        TvLibraryShortcut(destination, if (light) darkAccent else accent, Modifier.weight(1f)) { open(destination) }
                     }
                 }
             }
@@ -69,10 +71,11 @@ internal fun LibraryShortcuts(open: (PlayerLibraryDestination) -> Unit) {
 @Composable
 private fun TvLibraryShortcut(destination: PlayerLibraryDestination, accent: Color, modifier: Modifier, open: () -> Unit) {
     val label = stringResource(destination.label)
-    val base = lerp(Color(0xFF17181D), accent, .11f)
+    val scheme = MaterialTheme.colorScheme
+    val base = lerp(scheme.surfaceVariant, accent, .11f)
     Focusable(open, modifier.testTag("library-shortcut-${destination.name}"), radius = TvTokens.Shape.Large,
         container = base, focusedContainer = base, focusedScale = 1.025f, card = true,
-        contentColor = Color.White, focusedContent = Color.White) {
+        contentColor = scheme.onSurface, focusedContent = scheme.onSurface) {
         Column(
             Modifier.fillMaxWidth().heightIn(min = 80.dp).background(Brush.verticalGradient(
                 listOf(lerp(base, accent, .17f), base))).padding(horizontal = 4.dp, vertical = 8.dp),
@@ -83,7 +86,7 @@ private fun TvLibraryShortcut(destination: PlayerLibraryDestination, accent: Col
                 contentAlignment = Alignment.Center) {
                 Icon(destination.icon, null, Modifier.size(21.dp), tint = accent)
             }
-            Text(label, color = Color.White, textAlign = TextAlign.Center,
+            Text(label, color = scheme.onSurface, textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }

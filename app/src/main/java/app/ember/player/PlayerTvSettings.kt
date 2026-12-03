@@ -110,7 +110,7 @@ internal fun PlayerTvSettings(close: () -> Unit, advanced: Boolean, toggleAdvanc
             Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(Modifier.width(sideWidth).fillMaxHeight().testTag("settingsCategories")
                     .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(resources.getString(R.string.ui_settings), fontSize = 23.sp,
+                    Text(resources.getString(R.string.ui_settings), fontSize = TvTokens.Type.Dialog.sp,
                         fontWeight = FontWeight.SemiBold, color = Fg,
                         modifier = Modifier.padding(start = 9.dp, bottom = 7.dp).semantics { heading() })
                     val entries = listOf(Triple(SearchPage, R.string.ui_search, Icons.Outlined.Search)) +
@@ -133,7 +133,7 @@ internal fun PlayerTvSettings(close: () -> Unit, advanced: Boolean, toggleAdvanc
                         if (page != null) PlayerIconAction(resources.getString(R.string.ui_back), Icons.AutoMirrored.Outlined.ArrowBack,
                             modifier = Modifier.focusRequester(backFocus), onClick = ::back)
                         Column(Modifier.weight(1f)) {
-                            Text(title, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, color = Fg,
+                            Text(title, fontSize = TvTokens.Type.Section.sp, fontWeight = FontWeight.SemiBold, color = Fg,
                                 modifier = Modifier.semantics { heading() })
                             Text(summary, fontSize = TvTokens.Type.Compact.sp, color = Mute,
                                 modifier = Modifier.padding(top = 2.dp, bottom = 7.dp))
@@ -156,7 +156,7 @@ internal fun PlayerTvSettings(close: () -> Unit, advanced: Boolean, toggleAdvanc
                                         placeholder = title, focusRequester = focusAnchor, fontSize = TvTokens.Type.Body.sp,
                                         imeAction = androidx.compose.ui.text.input.ImeAction.Search) }
                                     if (query.isNotBlank()) {
-                                        val results = PlayerSettingsIndex.search(query, resources)
+                                        val results = PlayerSettingsIndex.search(query, resources, advanced)
                                         if (results.isEmpty()) item {
                                             Text(resources.getString(R.string.ui_no_settings_match, query), color = Mute,
                                                 fontSize = TvTokens.Type.Compact.sp)

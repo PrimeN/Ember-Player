@@ -269,6 +269,7 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (retryReclaimedDecoder(error)) return
             if(recoverPicture(error))return
 
             val manifest = manifestHint?.mimeType
@@ -285,12 +286,17 @@ internal fun PlayerActivity.createPlayer(savedInstanceState: Bundle?) {
                 }
             }
             playbackEngine?.restartQualityWindow()
-            PlaybackFailureClassifier.failedVideoDecoder(error)?.let { (format, name) ->
+            PlaybackFailureClassifier.failedVideoDecoder(error)?.let { nuvioGuard.unconfirmedDecoders.add(it) }
+            val failure = PlaybackFailureClassifier.classify(error)
+            if (failure != PlaybackFailure.DECODER_RECLAIMED) {
+                if (nuvioRecover(error)) return
+                if (recover(error)) return
+                if (playbackEngine?.recover(error) == true) return
+            }
+            if (failure.changesDecoder) nuvioGuard.unconfirmedDecoders.forEach { (format, name) ->
                 codecs.decoderHealth?.forget(format, name)
             }
-            if (nuvioRecover(error)) return
-            if (recover(error)) return
-            if(playbackEngine?.recover(error)==true)return
+            nuvioGuard.unconfirmedDecoders.clear()
             Toast.makeText(
                 this@createPlayer,
                 getString(

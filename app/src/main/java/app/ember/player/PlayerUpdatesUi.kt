@@ -91,14 +91,15 @@ internal class PlayerUpdatesViewModel(app: Application) : AndroidViewModel(app) 
     }
 
     fun toggleTestBuilds() {
-        if (operation?.isActive == true) return
+        if (operation?.isActive == true || PlayerUpdateInstaller.busy) return
         testBuilds = !testBuilds
         prefs.testBuilds = testBuilds
         check()
     }
 
     fun check() {
-        if (operation?.isActive == true) return
+        if (operation?.isActive == true || PlayerUpdateInstaller.busy) return
+        PlayerUpdateInstaller.clearResult()
         val test = testBuilds
         release = null
         checking = true
@@ -127,7 +128,7 @@ internal class PlayerUpdatesViewModel(app: Application) : AndroidViewModel(app) 
 
     fun install(context: Context) {
         val selected = release ?: return
-        if (operation?.isActive == true) return
+        if (operation?.isActive == true || PlayerUpdateInstaller.busy) return
         try {
             if (!context.packageManager.canRequestPackageInstalls()) {
                 message = if (PlayerUpdater.enableInstall(context)) R.string.player_update_allow_installs
@@ -138,26 +139,32 @@ internal class PlayerUpdatesViewModel(app: Application) : AndroidViewModel(app) 
             message = R.string.player_update_installer_unavailable
             return
         }
+        PlayerUpdateInstaller.clearResult()
         progress = 0f
         message = R.string.player_update_downloading
         operation = viewModelScope.launch {
             try {
                 val job = coroutineContext[Job]
                 val apk = PlayerUpdater.download(context.applicationContext, selected) { fraction ->
-                    viewModelScope.launch { if (job?.isActive == true) progress = fraction }
+                    viewModelScope.launch { if (job?.isActive == true && message == R.string.player_update_downloading) progress = fraction }
                 }
                 ensureActive()
-                // Use the application context so rotation cannot keep an obsolete Settings activity alive.
-                val app = getApplication<Application>()
-                val intent = PlayerUpdater.installIntent(app, apk)
-                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                message = if (runCatching { app.startActivity(intent) }.isSuccess) R.string.player_update_confirm_install
-                    else R.string.player_update_installer_unavailable
+                progress = null
+                message = R.string.player_update_installing
+                try {
+                    PlayerUpdateInstaller.commit(getApplication<Application>(), apk)
+                    message = 0
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    message = R.string.player_update_installer_unavailable
+                }
             } catch (e: CancellationException) {
                 message = R.string.player_update_cancelled
                 throw e
             } catch (_: Exception) {
-                message = R.string.player_update_download_failed
+                message = if (selected.archiveEntry != null) R.string.player_update_beta_download_failed
+                    else R.string.player_update_download_failed
             } finally {
                 progress = null
             }
@@ -172,19 +179,48 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
     val context = LocalContext.current
     val enabled = remember(context) { PlayerUpdater.supported(context) }
     var notes by remember { mutableStateOf(false) }
+    val install by PlayerUpdateInstaller.state.collectAsState()
+    val confirmation = install as? PlayerUpdateInstaller.State.Confirm
+    var launchedConfirmation by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(-1) }
+    fun openConfirmation() {
+        val intent = confirmation?.intent ?: return
+        runCatching { context.startActivity(intent) }
+    }
+    LaunchedEffect(confirmation?.sessionId) {
+        if (confirmation != null && confirmation.sessionId != launchedConfirmation) {
+            launchedConfirmation = confirmation.sessionId
+            openConfirmation()
+        }
+    }
     PlayerSection(stringResource(R.string.player_updates_title)) {
         Text(stringResource(R.string.player_update_version, BuildConfig.VERSION_NAME), color = Mute)
         if (!enabled) {
             Text(stringResource(if (BuildConfig.DEBUG) R.string.player_update_debug else R.string.player_update_store), color = Mute)
             return@PlayerSection
         }
-        val busy = state.checking || state.progress != null
+        val busy = state.checking || state.progress != null || install is PlayerUpdateInstaller.State.Installing || confirmation != null
         SwitchChip(stringResource(R.string.player_update_test_builds), state.testBuilds, onClick = state::toggleTestBuilds)
         Text(stringResource(if (state.testBuilds) R.string.player_update_test_builds_on else R.string.player_update_test_builds_off), color = Mute)
         SwitchChip(stringResource(R.string.player_update_automatic), state.automatic, onClick = state::toggleAutomatic)
         PlayerAction(stringResource(R.string.player_update_check), enabled = !busy, onClick = state::check)
-        if (state.message != 0) Text(stringResource(state.message), color = Mute)
-        state.release?.let { release ->
+        if (state.message != 0 && install == null) Text(stringResource(state.message), color = Mute)
+        when (val session = install) {
+            is PlayerUpdateInstaller.State.Installing -> {
+                Text(stringResource(R.string.player_update_installing), color = Mute)
+                LinearProgressIndicator(progress = { session.progress }, modifier = Modifier.fillMaxWidth())
+            }
+            is PlayerUpdateInstaller.State.Confirm -> {
+                Text(stringResource(R.string.player_update_confirm_install), color = Mute)
+                PlayerAction(stringResource(R.string.player_update_open_installer), onClick = ::openConfirmation)
+            }
+            is PlayerUpdateInstaller.State.Finished -> Text(stringResource(when {
+                session.success -> R.string.player_update_installed
+                session.cancelled -> R.string.player_update_install_cancelled
+                else -> R.string.player_update_install_failed
+            }), color = Mute)
+            null -> Unit
+        }
+        state.release?.takeUnless { (install as? PlayerUpdateInstaller.State.Finished)?.success == true }?.let { release ->
             Text(stringResource(R.string.player_update_available, release.version), color = Mute)
             if (release.notes.isNotBlank()) PlayerAction(stringResource(R.string.player_update_notes)) { notes = true }
             PlayerAction(stringResource(R.string.player_update_install), primary = true, enabled = !busy) { state.install(context) }

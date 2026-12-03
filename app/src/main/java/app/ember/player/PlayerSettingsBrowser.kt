@@ -86,7 +86,7 @@ internal fun PlayerSettingsBrowser(close:()->Unit,content:@Composable (String)->
     val current = playerSettingsCategories.firstOrNull { it.id == category }
     val sections = PlayerSettingsIndex.sections.filter { it.category == category }
     val selected = sections.firstOrNull { it.id == page }
-    val results = remember(query, uiResources.configuration.locales.toLanguageTags()) { PlayerSettingsIndex.search(query, uiResources) }
+    val results = remember(query, advanced, uiResources.configuration.locales.toLanguageTags()) { PlayerSettingsIndex.search(query, uiResources, advanced) }
     val title = uiResources.getString(selected?.title ?: current?.label ?: R.string.ui_settings)
     fun select(id: String) {
         category = id

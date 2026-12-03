@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.storage.StorageManager
 import android.system.Os
 import android.system.OsConstants
 import androidx.media3.common.C
@@ -27,7 +28,10 @@ import androidx.media3.exoplayer.MediaExtractorCompat
 import androidx.media3.exoplayer.audio.IamfUtil
 import app.ember.player.PrivateMedia
 import app.ember.tv.data.Subtitles
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.ensureActive
 import java.io.Closeable
 import java.io.File
@@ -39,13 +43,23 @@ import java.util.Locale
 /**
  * Presents a decoded local track to mpv as ordinary seekable PCM. The bundled
  * decoders and mpv exchange a WAV file descriptor, without a native dependency
- * between their libraries. The temporary file is unlinked before any audio is written.
+ * between their libraries. When the track duration is known, a proxy descriptor makes the
+ * WAV available as soon as the first PCM is buffered. Android builds without a working
+ * proxy descriptor use the complete WAV. The backing file is always unlinked before decoding.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object CompatibilityPcmAudio {
-    class Prepared(val format: Format, private val descriptor: ParcelFileDescriptor) : Closeable {
+    class Prepared(
+        val format: Format,
+        private val descriptor: ParcelFileDescriptor,
+        private val streaming: GrowingPcmFile? = null,
+    ) : Closeable {
         val url get() = "fd://${descriptor.fd}"
-        override fun close() = descriptor.close()
+        fun interrupt() { streaming?.abort() }
+        override fun close() {
+            interrupt()
+            descriptor.close()
+        }
     }
 
     fun supports(mime: String?) = mime == MimeTypes.AUDIO_IAMF ||
@@ -81,10 +95,36 @@ internal object CompatibilityPcmAudio {
         } ?: preferred(audio)
     }
 
-    suspend fun prepare(context: Context, value: String, requested: Format?, languages: List<String>): Prepared? {
-        val cancellation = currentCoroutineContext()
+    suspend fun prepare(
+        scope: CoroutineScope, context: Context, value: String, requested: Format?, languages: List<String>,
+    ): Prepared? = suspendCancellableCoroutine { result ->
+        val job = scope.launch(Dispatchers.IO) {
+            var published = false
+            try {
+                val cancellation = coroutineContext
+                decodeTrack(context, value, requested, languages, cancellation::ensureActive) { prepared ->
+                    published = true
+                    result.resume(prepared) { _, unused, _ -> unused.close() }
+                }
+            } catch (_: Exception) {
+                // Failure after publication is also signalled to the file reader by decodeTrack.
+            } catch (_: LinkageError) {
+                // Compatibility playback can still open the original media.
+            } finally {
+                if (!published) result.resume(null) { _, _, _ -> }
+            }
+        }
+        result.invokeOnCancellation { job.cancel() }
+    }
+
+    private fun decodeTrack(
+        context: Context, value: String, requested: Format?, languages: List<String>, checkCancellation: () -> Unit,
+        publish: (Prepared) -> Unit,
+    ) {
+        var growing: GrowingPcmFile? = null
         fun checkActive() {
-            cancellation.ensureActive()
+            checkCancellation()
+            check(growing?.aborted != true) { "Audio track closed" }
             check(!PrivateMedia.hidden(value)) { "Private media cannot be converted to a temporary audio track" }
         }
         checkActive()
@@ -102,8 +142,8 @@ internal object CompatibilityPcmAudio {
                 // Reject pipes before probing. mpv can still use its normal playback path.
                 Os.lseek(input.fileDescriptor, 0L, OsConstants.SEEK_CUR)
                 extractor.setDataSource(input)
-            } ?: return null
-            if (extractor.drmInitData != null) return null
+            } ?: return
+            if (extractor.drmInitData != null) return
             val formats = List(extractor.trackCount) { index ->
                 val mediaFormat = extractor.getTrackFormat(index)
                 MediaFormatUtil.createFormatFromMediaFormat(mediaFormat).buildUpon().apply {
@@ -115,22 +155,59 @@ internal object CompatibilityPcmAudio {
                     }
                 }.build()
             }
-            val index = choose(formats, requested, languages) ?: return null
+            val index = choose(formats, requested, languages) ?: return
             val format = formats[index]
-            if (format.drmInitData != null) return null
+            if (format.drmInitData != null) return
+            val durationUs = extractor.getTrackFormat(index).getLong(MediaFormat.KEY_DURATION, 0L)
             checkActive()
             extractor.selectTrack(index)
             val file = File.createTempFile("ember-pcm-", ".wav", context.cacheDir)
             try {
                 RandomAccessFile(file, "rw").use { output ->
-                    check(file.delete()) { "Cannot unlink the temporary audio track" }
-                    val destination = CompatibilityWaveWriter(output, context.cacheDir.usableSpace - 1024L * 1024L)
-                    withDecoder(format) { decoder, rate, channels ->
-                        decode(extractor, decoder, format, destination, rate, channels, ::checkActive)
+                    var reader: RandomAccessFile? = RandomAccessFile(file, "r")
+                    try {
+                        check(file.delete()) { "Cannot unlink the temporary audio track" }
+                        val destination = CompatibilityWaveWriter(output, context.cacheDir.usableSpace - 1024L * 1024L)
+                        var proxyAttempted = false
+                        withDecoder(format) { decoder, rate, channels ->
+                            decode(extractor, decoder, format, destination, rate, channels, ::checkActive) {
+                                if (!proxyAttempted) {
+                                    val size = destination.streamSize(durationUs)
+                                    if (size != null && destination.hasStartupAudio) {
+                                        proxyAttempted = true
+                                        val input = checkNotNull(reader)
+                                        val storage = context.getSystemService(StorageManager::class.java)
+                                        val proxy = GrowingPcmFile(input, size)
+                                        val descriptor = runCatching { proxy.open(checkNotNull(storage)) }.getOrNull()
+                                        if (descriptor != null) {
+                                            growing = proxy
+                                            reader = null
+                                            try {
+                                                destination.startStreaming(size)
+                                                proxy.advance(destination.writtenBytes)
+                                                publish(Prepared(format, descriptor, proxy))
+                                            } catch (failure: Throwable) {
+                                                descriptor.close()
+                                                throw failure
+                                            }
+                                        }
+                                    }
+                                }
+                                growing?.advance(destination.writtenBytes)
+                            }
+                        }
+                        checkActive()
+                        if (growing != null) {
+                            destination.finishStreaming()
+                            growing.complete()
+                        } else {
+                            destination.finish()
+                            publish(Prepared(format, ParcelFileDescriptor.dup(output.fd)))
+                        }
+                    } finally {
+                        reader?.close()
+                        growing?.failUnlessComplete()
                     }
-                    checkActive()
-                    destination.finish()
-                    return Prepared(format, ParcelFileDescriptor.dup(output.fd))
                 }
             } finally {
                 if (file.exists()) file.delete()
@@ -175,6 +252,7 @@ internal object CompatibilityPcmAudio {
         rate: () -> Int,
         channels: () -> Int,
         checkActive: () -> Unit,
+        onWrite: () -> Unit,
     ) {
         var inputEnded = false
         var advancedAt = System.nanoTime()
@@ -187,6 +265,8 @@ internal object CompatibilityPcmAudio {
                     val pcm = output.data
                     if (pcm != null && pcm.hasRemaining()) {
                         destination.append(pcm, rate(), channels(), output.timeUs)
+                        onWrite()
+                        if (destination.streamFull) return
                     }
                     advanced = true
                 } finally {
@@ -234,6 +314,28 @@ internal class CompatibilityWaveWriter(
     private var rate = 0
     private var channels = 0
     private var frames = 0L
+    private var streamLimit: Long? = null
+    val writtenBytes get() = 44L + frames * channels * 2
+    val hasStartupAudio get() = rate > 0 && frames >= rate / 4
+    val streamFull get() = streamLimit?.let { writtenBytes >= it } == true
+
+    fun streamSize(durationUs: Long): Long? {
+        if (rate == 0 || durationUs !in 1..(Long.MAX_VALUE - 500_000L) / rate) return null
+        val durationFrames = (durationUs * rate + 500_000L) / 1_000_000L
+        if (durationFrames < frames || durationFrames > capacity / (channels * 2)) return null
+        return 44L + durationFrames * channels * 2
+    }
+
+    fun startStreaming(size: Long) {
+        val position = file.filePointer
+        writeHeader((size - 44L).toInt())
+        file.seek(position)
+        streamLimit = size
+    }
+
+    fun finishStreaming() {
+        file.setLength(checkNotNull(streamLimit))
+    }
 
     fun append(pcm: ByteBuffer, sampleRate: Int, channelCount: Int, timestampUs: Long) {
         require(sampleRate in 8_000..192_000 && channelCount in 1..2 && timestampUs in -10_000_000L..(Long.MAX_VALUE - 500_000L) / sampleRate)
@@ -247,8 +349,11 @@ internal class CompatibilityWaveWriter(
         require(sampleRate == rate && channelCount == channels)
         val scaled = timestampUs * rate
         val start = (scaled + if (scaled >= 0L) 500_000L else -500_000L) / 1_000_000L
-        val count = pcm.remaining() / frameSize
-        val skip = (frames - start).coerceIn(0L, count.toLong())
+        val limit = streamLimit?.let { (it - 44) / frameSize }
+        val count = minOf(pcm.remaining().toLong() / frameSize, (limit?.minus(start) ?: Long.MAX_VALUE).coerceAtLeast(0L))
+        if (count == 0L) return
+        pcm.limit(pcm.position() + (count * frameSize).toInt())
+        val skip = (frames - start).coerceIn(0L, count)
         val newFrames = maxOf(frames, start + count)
         check(newFrames * frameSize <= capacity) { "Insufficient space for the decoded WAV audio" }
         // Extending a seekable file fills timeline gaps with zeros without allocating PCM buffers.
@@ -264,8 +369,12 @@ internal class CompatibilityWaveWriter(
 
     fun finish() {
         check(frames > 0L) { "Decoder produced no PCM audio" }
+        writeHeader((writtenBytes - 44).toInt())
+        file.seek(0L)
+    }
+
+    private fun writeHeader(size: Int) {
         val frameSize = channels * 2
-        val size = (frames * frameSize).toInt()
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray(Charsets.US_ASCII)).putInt(size + 36)
             .put("WAVEfmt ".toByteArray(Charsets.US_ASCII)).putInt(16)
@@ -274,6 +383,5 @@ internal class CompatibilityWaveWriter(
             .put("data".toByteArray(Charsets.US_ASCII)).putInt(size)
         file.seek(0L)
         file.write(header.array())
-        file.seek(0L)
     }
 }
