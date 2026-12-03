@@ -61,6 +61,11 @@ internal class MediaLibrary(context:Context,
             roots@ for(folder in roots) {
                 check()
                 val root=digest(folder.uri);val tree=Uri.parse(folder.uri)
+                if (MediaAvailability.treeOffline(app, tree) ||
+                    (LocalMediaFolders.owns(tree) && !UsbMedia.permitted(app))) {
+                    allReachable = false
+                    continue
+                }
                 var complete=false
                 val generation=db.query("SELECT generation,complete FROM scan_roots WHERE root=?",arrayOf(root)).use {
                     if(it.moveToFirst()){complete=it.getInt(1)!=0;it.getString(0)}else null

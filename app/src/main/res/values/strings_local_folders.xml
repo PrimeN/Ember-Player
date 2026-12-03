@@ -1,6 +1,7 @@
 <resources>
     <string name="player_choose_media_folder">Choose a folder</string>
     <string name="player_folder_permission_summary">Allow access to your device’s media to browse folders in Ember Player.</string>
+    <string name="player_folder_choose_more_videos">Choose more videos / Allow all</string>
     <string name="player_folder_allow_access">Allow media access</string>
     <string name="player_folder_unavailable">This folder is unavailable.</string>
     <string name="player_no_storage_volumes">No shared storage is available.</string>

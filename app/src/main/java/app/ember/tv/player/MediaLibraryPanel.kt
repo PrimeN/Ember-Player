@@ -52,6 +52,7 @@ internal fun MediaLibraryPanel(activity:ComponentActivity,refresh:Int,showTitle:
             if(DeviceFolders(activity).read().none {!app.ember.player.PrivateMedia.hidden(it.uri)})MediaLibrary.Result(emptyList(),null)
             else {
                 val result = MediaLibrary(activity).use { it.search(query, offsets.last()) }
+                if (scan.result == ScanResult.COMPLETE) return@withContext result
                 val missing = mutableSetOf<String>()
                 val available = result.entries.filter { media ->
                     ensureActive()

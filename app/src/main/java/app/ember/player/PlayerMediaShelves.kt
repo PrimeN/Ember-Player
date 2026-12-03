@@ -66,6 +66,7 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
     var snapshot by remember(query) {mutableStateOf(library.peek(query) ?: PlayerLibrarySnapshot(emptyList()))}
+    var checkedIndex by remember(query) { mutableIntStateOf(-1) }
     var savedFolders by remember {mutableStateOf(emptyList<DeviceFolder>())}
     var busy by remember(query) {mutableStateOf(library.peek(query)==null)}
     var error by remember {mutableStateOf<String?>(null)}
@@ -87,6 +88,7 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
             delay(if(query.isBlank())0 else 180)
             val loaded=withContext(Dispatchers.IO){library.load(query,catalogRevision){ensureActive()}}
             snapshot=loaded.first;savedFolders=loaded.second.filterNot {PrivateMedia.hidden(it.uri)}
+            checkedIndex = if (scan.result == ScanResult.COMPLETE) scan.revision else -1
         }
         catch(e:CancellationException){throw e}
         catch(_:Exception){error=uiResources.getString(R.string.ui_could_not_load_saved_media)}
@@ -95,16 +97,16 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
     BackHandler(enabled=expanded!=null&&!searching){expanded=null}
     val home=!flatFiles&&!searching&&filter==PlayerLibraryFilter.ALL&&query.isBlank()&&expanded==null&&offsets.size==1
     val offset = offsets.last()
-    val accessChecks = remember(snapshot, version, catalogRevision) { java.util.concurrent.ConcurrentHashMap<String, MediaAvailability>() }
     var verified by remember(query, offset, sort, actualFilter, home) { mutableStateOf<VerifiedLibraryPage?>(null) }
-    LaunchedEffect(snapshot, version, offset, sort, actualFilter, home, catalogRevision) {
+    LaunchedEffect(snapshot, version, offset, sort, actualFilter, home, catalogRevision, scan.revision, checkedIndex) {
         verified = withContext(Dispatchers.IO) {
             val scope = this
             val missing = mutableSetOf<String>()
             fun excluded(uri: String): Boolean {
                 scope.ensureActive()
                 if (PrivateMedia.hidden(uri)) return true
-                val state = accessChecks[uri] ?: MediaAvailability.check(activity, uri).also { accessChecks.putIfAbsent(uri, it) }
+                val indexed = checkedIndex == scan.revision && uri in snapshot.catalog.uris
+                val state = library.availability(activity, uri, scan.revision, indexed)
                 if (state == MediaAvailability.MISSING) missing.add(uri)
                 return state != MediaAvailability.AVAILABLE
             }

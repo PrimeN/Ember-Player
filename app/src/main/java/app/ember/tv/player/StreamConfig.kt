@@ -28,8 +28,7 @@ data class StreamConfig(
         }
         fun plan(context:Context,config:PlaybackConfig):StreamPlan {
             val manager=context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val memory=ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
-            return plan(config,Runtime.getRuntime().maxMemory(),manager.isLowRamDevice||memory.lowMemory)
+            return plan(config, Runtime.getRuntime().maxMemory(), manager.isLowRamDevice)
         }
     }
 }

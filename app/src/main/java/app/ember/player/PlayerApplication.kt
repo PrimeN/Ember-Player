@@ -10,6 +10,11 @@ class PlayerApplication:Application(),ImageLoaderFactory {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     override fun onCreate() {
         super.onCreate()
+        androidx.media3.common.NuvioEngineConfig.set(
+            androidx.media3.common.NuvioEngineConfig.Builder()
+                .setAllocationMode(androidx.media3.common.NuvioEngineConfig.AllocationMode.NATIVE_OFF_HEAP)
+                .build()
+        )
         PrivateMedia.install(this)
         scope.launch {LegacyCrashLog.clear(this@PlayerApplication)}
         scope.launch {runCatching {app.ember.tv.player.NativePlayerFiles.await(this@PlayerApplication)}}

@@ -60,7 +60,7 @@ class PlayerActivity : ComponentActivity() {
         val plan = config.stream.normalized()
         val http = app.ember.tv.player.nuvio.PlaybackHttp.factory(
             plan.connectSeconds, plan.readSeconds, sourceHeaders,
-            onlyFor = intent.getStringExtra(PlayRequest.EXTRA_URL).takeIf { externalHttp },
+            onlyFor = if (externalHttp) intent.getStringExtra(PlayRequest.EXTRA_URL) else url,
         )
         val uri = url?.let(android.net.Uri::parse)
         val path = uri?.path.orEmpty().lowercase(java.util.Locale.ROOT)

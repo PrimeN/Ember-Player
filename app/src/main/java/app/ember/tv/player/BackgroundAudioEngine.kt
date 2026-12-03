@@ -30,7 +30,7 @@ internal class AndroidBackgroundAudioEngine(context:Context,private val request:
     private fun mediaSources(source: EngineSource): androidx.media3.exoplayer.source.DefaultMediaSourceFactory {
         val plan = config.stream.normalized()
         val http = PlaybackHttp.factory(plan.connectSeconds, plan.readSeconds, source.headers,
-            onlyFor = source.urls.firstOrNull().takeIf { source.externalHttp })
+            onlyFor = source.urls.firstOrNull())
         return Playback.mediaSources(DefaultDataSource.Factory(app, http))
     }
 

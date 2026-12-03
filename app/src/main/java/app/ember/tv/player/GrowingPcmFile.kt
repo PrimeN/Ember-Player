@@ -13,13 +13,19 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** Exposes the advertised WAV length to mpv while making reads wait for the decoded bytes. */
-internal class GrowingPcmFile(private val file: RandomAccessFile, private val size: Long) : ProxyFileDescriptorCallback() {
+internal class GrowingPcmFile(
+    private val file: RandomAccessFile,
+    private val size: Long,
+    private val onWaitChanged: () -> Unit = {},
+) : ProxyFileDescriptorCallback() {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val callbacks = HandlerThread("ember-pcm-file")
     private var available = 0L
     private var complete = false
     private var failed = false
+    @Volatile var waitingForData = false
+        private set
     @Volatile var aborted = false
         private set
 
@@ -60,7 +66,16 @@ internal class GrowingPcmFile(private val file: RandomAccessFile, private val si
         val wanted = minOf(size.toLong(), (this.size - offset).coerceAtLeast(0L)).toInt()
         if (wanted <= 0) return@withLock 0
         val end = offset + wanted
-        while (available < end && !failed && !aborted) changed.await()
+        if (available < end && !failed && !aborted) {
+            waitingForData = true
+            try {
+                onWaitChanged()
+                while (available < end && !failed && !aborted) changed.await()
+            } finally {
+                waitingForData = false
+                onWaitChanged()
+            }
+        }
         if (aborted || available < end) throw ErrnoException("read PCM", OsConstants.EIO)
         try {
             file.seek(offset)

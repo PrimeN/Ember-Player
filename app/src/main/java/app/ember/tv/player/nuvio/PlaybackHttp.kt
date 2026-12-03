@@ -15,6 +15,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Nuvio KE's playback HTTP (PlayerPlaybackNetworking, GPL v3): one OkHttp client for stream
@@ -62,29 +63,42 @@ internal object PlaybackHttp {
         headers: Map<String, String> = emptyMap(),
         onlyFor: String? = null,
     ): OkHttpDataSource.Factory {
-        val agent = StreamHeaders.userAgent(headers) ?: HttpIdentity.userAgent
-        val others = StreamHeaders.withoutUserAgent(headers)
+        val userAgent = StreamHeaders.userAgent(headers)
+        val custom = StreamHeaders.withoutUserAgent(headers)
         val client = base.newBuilder()
             .cookieJar(cookieJar())
             .connectTimeout(connectSeconds.toLong(), TimeUnit.SECONDS)
             .readTimeout(readSeconds.toLong(), TimeUnit.SECONDS)
-        if (onlyFor != null) {
-            val origin = onlyFor.toHttpUrlOrNull()
+        if (custom.isNotEmpty() || userAgent != null) {
+            val originForFactory = AtomicReference(onlyFor?.toHttpUrlOrNull())
+            client.addInterceptor { chain ->
+                val request = chain.request()
+                val origin = if (onlyFor == null) originForFactory.updateAndGet { it ?: request.url }
+                    else originForFactory.get()
+                chain.proceed(request.newBuilder().tag(HeaderOrigin::class.java, origin?.let(::HeaderOrigin)).build())
+            }
             client.addNetworkInterceptor { chain ->
                 val request = chain.request()
                 val url = request.url
-                if (origin == null || url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) {
-                    chain.proceed(request)
-                } else {
-                    val scoped = request.newBuilder()
-                    for ((name, value) in others) scoped.header(name, value)
-                    // Redirects use response.request to build the next request.
-                    chain.proceed(scoped.build()).newBuilder().request(request).build()
+                val origin = request.tag(HeaderOrigin::class.java)?.url
+                val scoped = if (origin != null && url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port) {
+                    request.newBuilder().apply {
+                        for ((name, value) in custom) header(name, value)
+                        if (userAgent != null) header("User-Agent", userAgent)
+                    }.build()
+                } else request
+                val response = chain.proceed(scoped)
+                val redirect = response.header("Location")?.let(url::resolve)
+                if (response.isRedirect && url.isHttps && redirect?.scheme == "http") {
+                    response.close()
+                    throw java.net.ProtocolException("HTTPS stream redirected to HTTP with custom headers configured")
                 }
+                // OkHttp builds follow-up requests from the response's request.
+                response.newBuilder().request(request).build()
             }
         }
-        return OkHttpDataSource.Factory(client.build()).setUserAgent(agent).apply {
-            if (onlyFor == null) setDefaultRequestProperties(others)
-        }
+        return OkHttpDataSource.Factory(client.build()).setUserAgent(HttpIdentity.userAgent)
     }
+
+    private data class HeaderOrigin(val url: HttpUrl)
 }

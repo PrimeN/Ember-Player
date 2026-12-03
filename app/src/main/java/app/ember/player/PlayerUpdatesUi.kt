@@ -14,7 +14,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.Text
 import app.ember.tv.BuildConfig
@@ -183,14 +188,21 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
     val confirmation = install as? PlayerUpdateInstaller.State.Confirm
     var launchedConfirmation by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(-1) }
     var confirmationUnavailable by remember(confirmation?.sessionId) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        state.install(context)
+    }
     fun openConfirmation() {
         val intent = confirmation?.intent ?: return
         confirmationUnavailable = runCatching { context.startActivity(intent) }.isFailure
+        if (!confirmationUnavailable) PlayerUpdateInstaller.dismissNotification(context)
     }
-    LaunchedEffect(confirmation?.sessionId) {
-        if (confirmation != null && confirmation.sessionId != launchedConfirmation) {
-            launchedConfirmation = confirmation.sessionId
-            openConfirmation()
+    LaunchedEffect(confirmation?.sessionId, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (confirmation != null && confirmation.sessionId != launchedConfirmation) {
+                launchedConfirmation = confirmation.sessionId
+                openConfirmation()
+            }
         }
     }
     PlayerSection(stringResource(R.string.player_updates_title)) {
@@ -225,7 +237,12 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
         state.release?.takeUnless { (install as? PlayerUpdateInstaller.State.Finished)?.success == true }?.let { release ->
             Text(stringResource(R.string.player_update_available, release.version), color = Mute)
             if (release.notes.isNotBlank()) PlayerAction(stringResource(R.string.player_update_notes)) { notes = true }
-            PlayerAction(stringResource(R.string.player_update_install), primary = true, enabled = !busy) { state.install(context) }
+            PlayerAction(stringResource(R.string.player_update_install), primary = true, enabled = !busy) {
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else state.install(context)
+            }
             if (notes) TvDialog({ notes = false }) {
                 DialogHeading(stringResource(R.string.player_update_notes))
                 Column(Modifier.weight(1f, fill = false).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {

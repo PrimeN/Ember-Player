@@ -33,7 +33,7 @@ internal fun UsbFilesPanel(activity:ComponentActivity,refresh:Int) {
     var notice by remember {mutableStateOf<app.ember.player.PlayerFeedback?>(null)}
     var activeSignal by remember {mutableStateOf<CancellationSignal?>(null)}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if(UsbMedia.permitted(activity))revision++ else {selected=null;notice=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_media_permission_was_not_granted_you_can_still_use))}
+        if(UsbMedia.access(activity) != UsbMedia.Access.NONE)revision++ else {selected=null;notice=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_media_permission_was_not_granted_you_can_still_use))}
     }
     LaunchedEffect(refresh,revision) {drives=withContext(Dispatchers.IO){UsbMedia.drives(activity)};if(selected!=null&&drives.none {it.volume==selected?.volume}){selected=null;page=UsbPage(emptyList(),null)}}
     DisposableEffect(Unit){onDispose {activeSignal?.cancel()}}
@@ -41,10 +41,10 @@ internal fun UsbFilesPanel(activity:ComponentActivity,refresh:Int) {
         val watch=selected?.let {drive->UsbMedia.watch(activity,"content://media/${drive.volume}/file/0"){activeSignal?.cancel();selected=null;notice=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_usb_drive_disconnected),false);revision++}}
         onDispose {watch?.close()}
     }
-    LaunchedEffect(selected,after,revision) {
+    LaunchedEffect(selected,after,revision,refresh) {
         page=UsbPage(emptyList(),null)
         val drive=selected ?: return@LaunchedEffect
-        if(!UsbMedia.permitted(activity))return@LaunchedEffect
+        if(UsbMedia.access(activity) == UsbMedia.Access.NONE)return@LaunchedEffect
         val signal=CancellationSignal();activeSignal=signal;loading=true
         try {
             val job=currentCoroutineContext().job
@@ -56,10 +56,15 @@ internal fun UsbFilesPanel(activity:ComponentActivity,refresh:Int) {
     }
     app.ember.player.PlayerSection(uiResources.getString(R.string.ui_usb_drives)) {
         Text(uiResources.getString(R.string.ui_shows_media_android_has_mounted_and_indexed_android_s),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
+        if (UsbMedia.access(activity) == UsbMedia.Access.SELECTED) {
+            PlayerAction(uiResources.getString(R.string.player_folder_choose_more_videos)) {
+                permission.launch(UsbMedia.permissions(android.os.Build.VERSION.SDK_INT))
+            }
+        }
         PlayerAction(uiResources.getString(R.string.ui_refresh_drives)){activeSignal?.cancel();selected=null;revision++}
         drives.forEach {drive->PlayerAction(drive.name,maxLines=1){
             activeSignal?.cancel();selected=drive;after=0
-            if(!UsbMedia.permitted(activity))permission.launch(UsbMedia.permissions(android.os.Build.VERSION.SDK_INT)) else revision++
+            if(UsbMedia.access(activity) == UsbMedia.Access.NONE)permission.launch(UsbMedia.permissions(android.os.Build.VERSION.SDK_INT)) else revision++
         }}
         if(drives.isEmpty())Text(uiResources.getString(R.string.ui_no_mounted_removable_drive_found),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
         if(loading)PlayerAction(uiResources.getString(R.string.ui_cancel_loading)){activeSignal?.cancel();selected=null}

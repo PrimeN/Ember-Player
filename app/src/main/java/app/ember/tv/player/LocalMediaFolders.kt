@@ -87,7 +87,7 @@ internal object LocalMediaFolders {
     }
 
     private fun readable(context: Context) {
-        if (!UsbMedia.permitted(context)) throw SecurityException("Enable access to shared media")
+        if (UsbMedia.access(context) == UsbMedia.Access.NONE) throw SecurityException("Enable access to shared media")
     }
 
     private fun indexed(context: Context, volume: Volume, where: String, args: Array<String>,
@@ -121,7 +121,7 @@ internal object LocalMediaFolders {
         val volume = volume(context, id)
         val dir = path(volume, id)
         val prefix = id + if (isRoot(id)) "" else "/"
-        val raw = dir?.listFiles()
+        val raw = if (UsbMedia.permitted(context)) dir?.listFiles() else null
         val children = linkedMapOf<String, Entry>()
         raw?.forEach { file ->
             signal?.throwIfCanceled()
@@ -149,7 +149,7 @@ internal object LocalMediaFolders {
         readable(context)
         val volume = volume(context, id)
         if (isRoot(id)) return Entry(id, volume.name, Document.MIME_TYPE_DIR)
-        val file = path(volume, id)
+        val file = if (UsbMedia.permitted(context)) path(volume, id) else null
         if (file?.isDirectory == true) return Entry(id, file.name, Document.MIME_TYPE_DIR, modified = file.lastModified())
         if (file?.isFile == true && file.canRead()) mime(file.name)?.let { return Entry(id, file.name, it, file.length(), file.lastModified()) }
         val relative = id.substringAfter(':')

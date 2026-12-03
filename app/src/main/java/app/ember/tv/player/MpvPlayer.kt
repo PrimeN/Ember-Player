@@ -267,7 +267,9 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
                 try {
                     withContext(Dispatchers.IO) {
                         prepared = try {
-                            CompatibilityPcmAudio.prepare(audioPreparation, context, value, requested, source.audioLanguages)
+                            CompatibilityPcmAudio.prepare(audioPreparation, context, value, requested, source.audioLanguages) {
+                                onMain { invalidateState() }
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -650,9 +652,11 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
         val item=MediaItemData.Builder(source.key).setMediaItem(MediaItem.Builder().setMediaId(source.key).setMediaMetadata(MediaMetadata.Builder().setTitle(source.title).build()).build())
             .setTracks(tracks).setIsSeekable(seekable).setIsDynamic(source.live).setDurationUs(total().let {if(it==C.TIME_UNSET)it else it*1000}).build()
         val firstFrame=rendered;rendered=false
-        return State.Builder().setAvailableCommands(commands).setPlaylist(listOf(item)).setCurrentMediaItemIndex(0).setPlaybackState(status)
+        val waitingForAudio = status == Player.STATE_READY && pcmAudio?.waitingForData == true
+        return State.Builder().setAvailableCommands(commands).setPlaylist(listOf(item)).setCurrentMediaItemIndex(0)
+            .setPlaybackState(if (waitingForAudio) Player.STATE_BUFFERING else status)
             .setPlayWhenReady(wanted,Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).setPlaybackSuppressionReason(if(focusPaused)Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS else Player.PLAYBACK_SUPPRESSION_REASON_NONE)
-            .setIsLoading(busy).setContentPositionMs(position).setContentBufferedPositionMs {buffered.coerceAtLeast(position)}
+            .setIsLoading(busy || waitingForAudio).setContentPositionMs(position).setContentBufferedPositionMs {buffered.coerceAtLeast(position)}
             .setTotalBufferedDurationMs {(buffered-position).coerceAtLeast(0)}.setTrackSelectionParameters(parameters).setPlaybackParameters(playback)
             .setVideoSize(size).setSurfaceSize(surfaceSize).setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()).setVolume(gain).setRepeatMode(repeat).setPlayerError(error).setNewlyRenderedFirstFrame(firstFrame).build()
     }
@@ -1323,6 +1327,7 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
             stopping -> "Stopped"
             focusPaused -> "Waiting for audio focus"
             !wanted -> "Paused"
+            pcmAudio?.waitingForData == true -> "Decoding audio"
             loading || busy -> "Buffering"
             status.paused == true -> "Paused by mpv"
             this.status == Player.STATE_ENDED -> "Ended"

@@ -27,6 +27,21 @@ internal class PlayerLibraryRepository(
     )
     private data class Cached(val stamp:Any,val revision:Int,val snapshot:PlayerLibrarySnapshot)
     @Volatile private var cache:Map<String,Cached> = emptyMap()
+    private data class Access(val availability: MediaAvailability, val at: Long, val revision: Int)
+    private val access = android.util.LruCache<String, Access>(600)
+
+    fun availability(context: Context, uri: String, scanRevision: Int, indexed: Boolean = false): MediaAvailability {
+        val now = android.os.SystemClock.elapsedRealtime()
+        access.get(uri)?.takeIf { it.revision == scanRevision && now - it.at < 20_000 }?.let { return it.availability }
+        if (indexed) return MediaAvailability.AVAILABLE
+        return MediaAvailability.check(context, uri).also { access.put(uri, Access(it, now, scanRevision)) }
+    }
+
+    fun playbackAvailability(context: Context, uri: String, scanRevision: Int): MediaAvailability =
+        MediaAvailability.check(context, uri, open = true).also {
+            access.put(uri, Access(it, android.os.SystemClock.elapsedRealtime(), scanRevision))
+        }
+
     fun peek(query:String):PlayerLibrarySnapshot?=cache[query.trim()]?.snapshot
     @Synchronized fun load(query:String,revision:Int,check:()->Unit={}):Pair<PlayerLibrarySnapshot,List<DeviceFolder>> {
         val term=query.trim()

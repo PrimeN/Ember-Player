@@ -37,7 +37,7 @@ internal enum class PlayerLibraryDestination(@androidx.annotation.StringRes val 
 }
 
 @Composable
-internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,preparing:Boolean,openFiles:()->Unit) {
+internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,preparing:Boolean,chooseMoreVideos: (() -> Unit)? = null, openFiles:()->Unit) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
     val prefs=remember {Prefs(activity)}
@@ -100,7 +100,7 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
         openingJob=scope.launch {
             try {
                 val available = withContext(Dispatchers.IO) {
-                    when (MediaAvailability.check(activity, media.uri, open = true)) {
+                    when (activity.library.playbackAvailability(activity, media.uri, MediaLibraryScanner.state.value.revision)) {
                         MediaAvailability.AVAILABLE -> {
                             MediaHistory(activity).add(listOf(media))
                             true
@@ -294,6 +294,9 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
             }
             if (television) add(MenuOption(uiResources.getString(R.string.ui_browse_library), icon = Icons.Outlined.FolderOpen) { browseMenu = true })
             if (television) add(MenuOption(uiResources.getString(R.string.ui_settings), icon = Icons.Outlined.Settings, onPick = ::settings))
+            chooseMoreVideos?.let {
+                add(MenuOption(uiResources.getString(R.string.player_folder_choose_more_videos), icon = Icons.Outlined.VideoLibrary, onPick = it))
+            }
             add(MenuOption(uiResources.getString(R.string.ui_open_stream_url), icon = Icons.Outlined.Link) { stream = true })
             add(MenuOption(uiResources.getString(R.string.ui_refresh_library_view), icon = Icons.Outlined.Refresh) {
                 MediaLibraryScanner.request(activity, onOpen = true)

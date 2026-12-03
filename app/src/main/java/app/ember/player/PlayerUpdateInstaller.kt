@@ -1,5 +1,8 @@
 package app.ember.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -9,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import app.ember.tv.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,8 +27,10 @@ class PlayerUpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             PlayerUpdateInstaller.installed()
+            PlayerUpdateInstaller.dismissNotification(context)
         } else if (intent.action == PlayerUpdateInstaller.action(context)) {
             PlayerUpdateInstaller.onResult(intent)
+            PlayerUpdateInstaller.syncConfirmationNotification(context)
         }
     }
 }
@@ -44,6 +50,34 @@ internal object PlayerUpdateInstaller {
 
     fun action(context: Context) = "${context.packageName}.UPDATE_INSTALL_RESULT"
     fun installed() { status.value = State.Finished(-1, success = true) }
+
+    private const val CHANNEL = "app-updates"
+    private const val NOTIFICATION_ID = 901
+
+    fun dismissNotification(context: Context) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+    }
+
+    fun syncConfirmationNotification(context: Context) {
+        val confirmation = status.value as? State.Confirm ?: return dismissNotification(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(CHANNEL, context.getString(R.string.player_updates_title), NotificationManager.IMPORTANCE_DEFAULT)
+            manager.createNotificationChannel(channel)
+            val open = PendingIntent.getActivity(context, confirmation.sessionId, confirmation.intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val notification = Notification.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(context.getString(R.string.player_update_open_installer))
+                .setContentText(context.getString(R.string.player_update_confirm_install))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            manager.notify(NOTIFICATION_ID, notification)
+        }
+    }
 
     fun clearResult() { status.update { if (it is State.Finished) null else it } }
 

@@ -18,8 +18,28 @@ internal data class UsbPage(val items:List<QueueMedia>,val next:Long?)
 /** Uses mounted Android volumes, not raw USB protocols or filesystem drivers. */
 internal object UsbMedia {
     const val PAGE_SIZE=100
-    fun permissions(sdk:Int)=if(sdk>=34)arrayOf(Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_AUDIO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else if(sdk>=33)arrayOf(Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    fun permitted(context:Context)=permissions(Build.VERSION.SDK_INT).any {ContextCompat.checkSelfPermission(context,it)==android.content.pm.PackageManager.PERMISSION_GRANTED}
+    enum class Access { NONE, SELECTED, ALL }
+
+    private fun videoPermission(sdk: Int) =
+        if (sdk >= 33) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    fun permissions(sdk: Int) = if (sdk >= 34)
+        arrayOf(videoPermission(sdk), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+    else arrayOf(videoPermission(sdk))
+
+    fun access(context: Context): Access {
+        fun granted(permission: String) =
+            ContextCompat.checkSelfPermission(context, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val sdk = Build.VERSION.SDK_INT
+        return when {
+            granted(videoPermission(sdk)) -> Access.ALL
+            sdk >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> Access.SELECTED
+            else -> Access.NONE
+        }
+    }
+
+    fun permitted(context: Context) = access(context) == Access.ALL
+
     fun drives(context:Context):List<UsbDrive> = runCatching {
         val storage=context.getSystemService(StorageManager::class.java) ?: return@runCatching emptyList<UsbDrive>()
         storage.storageVolumes.filter {it.isRemovable && it.state in setOf(Environment.MEDIA_MOUNTED,Environment.MEDIA_MOUNTED_READ_ONLY)}.mapNotNull {volume->

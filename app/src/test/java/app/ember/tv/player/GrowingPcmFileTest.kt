@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
 class GrowingPcmFileTest {
     @Test fun positionedReadWaitsForItsSamplesAndAbortUnblocksWaiters() {
         val file = File.createTempFile("ember-proxy-test", ".wav")
-        val reader = GrowingPcmFile(RandomAccessFile(file, "r"), 12)
+        val waiting = CountDownLatch(1)
+        val reader = GrowingPcmFile(RandomAccessFile(file, "r"), 12) { waiting.countDown() }
         val thread = Executors.newSingleThreadExecutor()
         try {
             val bytes = ByteArray(4)
@@ -29,10 +30,13 @@ class GrowingPcmFileTest {
             }
             assertTrue(started.await(2, TimeUnit.SECONDS))
             assertEquals(12L, reader.onGetSize())
+            assertTrue(waiting.await(2, TimeUnit.SECONDS))
+            assertTrue(reader.waitingForData)
             assertFalse(read.isDone)
             file.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
             reader.advance(8)
             assertEquals(4, read.get(2, TimeUnit.SECONDS))
+            assertFalse(reader.waitingForData)
             assertArrayEquals(byteArrayOf(5, 6, 7, 8), bytes)
 
             val pending = thread.submit<Int> { reader.onRead(8, 4, ByteArray(4)) }

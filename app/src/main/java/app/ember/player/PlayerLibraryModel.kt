@@ -27,6 +27,7 @@ internal data class PlayerLibraryPage(val entries:List<PlayerLibraryMedia>,val n
 internal class PlayerLibraryCatalog(entries:List<PlayerLibraryMedia>,val indexUnavailable:Boolean=false) {
     val entries=entries.distinctBy {it.key}
     val byKey=this.entries.associateBy {it.key}
+    val uris by lazy { this.entries.mapTo(hashSetOf()) { it.media.uri } }
     val ordered=listOf(PlayerLibrarySort.NAME,PlayerLibrarySort.MODIFIED).associateWith {this.entries.sortedWith(comparator(it))}
     companion object {
         fun comparator(sort:PlayerLibrarySort):Comparator<PlayerLibraryMedia> = when(sort) {

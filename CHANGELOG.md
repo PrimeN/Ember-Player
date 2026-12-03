@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Keep resume history when removable media is unavailable. Offer to select more videos or grant full access after Android grants selected-video access.
+- Scope custom stream headers to the stream origin and block HTTPS-to-HTTP redirects when custom headers are configured.
+- Report buffering while mpv waits for decoded MPEG-H or IAMF audio. Use native Media3 buffer allocations and base session limits on the device memory class.
+- Reuse recent library availability checks and cache new thumbnails using lossy WebP or JPEG.
+- Show an installation confirmation notification for updates when notifications are allowed.
+
 - Move the TV library toolbar inward so Home controls stay clear of screen edges.
 
 - Refresh saved media folders when Ember Player opens. Remove deleted files from the library and playback history, and check local files before opening playback.

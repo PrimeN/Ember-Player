@@ -63,13 +63,18 @@ class MediaFilesActivity:ComponentActivity() {
                 }
                 val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                     refresh++
+                    if (UsbMedia.permitted(this)) MediaLibraryScanner.request(this, onOpen = true)
                 }
                 fun dismissAccess() {
                     prefs.deviceAccessExplained = true
                     explainAccess = false
                 }
                 val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->openFiles(uris)}
-                app.ember.player.PlayerLibraryScreen(this,refresh+privacy.hashCode(),preparing) {
+                val selectedAccess = remember(refresh) { UsbMedia.access(this) == UsbMedia.Access.SELECTED }
+                val chooseMore: (() -> Unit)? = if (selectedAccess) ({
+                    runCatching { permission.launch(UsbMedia.permissions(Build.VERSION.SDK_INT)) }
+                }) else null
+                app.ember.player.PlayerLibraryScreen(this,refresh+privacy.hashCode(),preparing,chooseMore) {
                     if(!preparing)runCatching {picker.launch(arrayOf("video/*","audio/*","application/octet-stream"))}
                         .onFailure {Toast.makeText(this,resources.getString(R.string.ui_no_file_picker_is_installed_on_this_device),Toast.LENGTH_LONG).show()}
                 }

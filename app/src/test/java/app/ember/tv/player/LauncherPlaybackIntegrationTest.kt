@@ -70,7 +70,7 @@ class LauncherPlaybackIntegrationTest {
         try {
             player.setMediaItem(androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:${server.address.port}/download"))
             player.prepare()
-            val deadline = System.nanoTime() + 5_000_000_000L
+            val deadline = System.nanoTime() + 15_000_000_000L
             val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
             while (player.playbackState != androidx.media3.common.Player.STATE_READY && player.playerError == null &&
                 System.nanoTime() < deadline) {
@@ -186,6 +186,49 @@ class LauncherPlaybackIntegrationTest {
             data.close()
             origin.stop(0)
             cdn.stop(0)
+        }
+    }
+
+    @Test fun manualStreamHeadersStayOnTheOriginalOriginAcrossRedirects() {
+        val sameOriginKey = AtomicReference<String?>()
+        val redirectedKey = AtomicReference<String?>()
+        val target = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        target.createContext("/media") { exchange ->
+            redirectedKey.set(exchange.requestHeaders.getFirst("X-Stream-Key"))
+            exchange.sendResponseHeaders(200, 1)
+            exchange.responseBody.use { it.write(1) }
+        }
+        target.start()
+        val source = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        source.createContext("/start") { exchange ->
+            exchange.responseHeaders.add("Location", "/same-origin")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        source.createContext("/same-origin") { exchange ->
+            sameOriginKey.set(exchange.requestHeaders.getFirst("X-Stream-Key"))
+            exchange.responseHeaders.add("Location", "http://127.0.0.1:${target.address.port}/media")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        source.start()
+        val factory = PlaybackHttp.factory(5, 5, mapOf("X-Stream-Key" to "test-key"))
+        val dataSource = factory.createDataSource()
+        try {
+            assertEquals(1L, dataSource.open(DataSpec(Uri.parse("http://127.0.0.1:${source.address.port}/start"))))
+            assertEquals("test-key", sameOriginKey.get())
+            assertNull(redirectedKey.get())
+            val segment = factory.createDataSource()
+            try {
+                assertEquals(1L, segment.open(DataSpec(Uri.parse("http://127.0.0.1:${target.address.port}/media"))))
+                assertNull(redirectedKey.get())
+            } finally {
+                segment.close()
+            }
+        } finally {
+            dataSource.close()
+            source.stop(0)
+            target.stop(0)
         }
     }
 

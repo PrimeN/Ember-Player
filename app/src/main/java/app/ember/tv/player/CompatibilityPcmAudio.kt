@@ -55,6 +55,7 @@ internal object CompatibilityPcmAudio {
         private val streaming: GrowingPcmFile? = null,
     ) : Closeable {
         val url get() = "fd://${descriptor.fd}"
+        val waitingForData get() = streaming?.waitingForData == true
         fun interrupt() { streaming?.abort() }
         override fun close() {
             interrupt()
@@ -97,12 +98,13 @@ internal object CompatibilityPcmAudio {
 
     suspend fun prepare(
         scope: CoroutineScope, context: Context, value: String, requested: Format?, languages: List<String>,
+        onWaitChanged: () -> Unit = {},
     ): Prepared? = suspendCancellableCoroutine { result ->
         val job = scope.launch(Dispatchers.IO) {
             var published = false
             try {
                 val cancellation = coroutineContext
-                decodeTrack(context, value, requested, languages, cancellation::ensureActive) { prepared ->
+                decodeTrack(context, value, requested, languages, cancellation::ensureActive, onWaitChanged) { prepared ->
                     published = true
                     result.resume(prepared) { _, unused, _ -> unused.close() }
                 }
@@ -119,7 +121,7 @@ internal object CompatibilityPcmAudio {
 
     private fun decodeTrack(
         context: Context, value: String, requested: Format?, languages: List<String>, checkCancellation: () -> Unit,
-        publish: (Prepared) -> Unit,
+        onWaitChanged: () -> Unit, publish: (Prepared) -> Unit,
     ) {
         var growing: GrowingPcmFile? = null
         fun checkActive() {
@@ -177,7 +179,7 @@ internal object CompatibilityPcmAudio {
                                         proxyAttempted = true
                                         val input = checkNotNull(reader)
                                         val storage = context.getSystemService(StorageManager::class.java)
-                                        val proxy = GrowingPcmFile(input, size)
+                                        val proxy = GrowingPcmFile(input, size, onWaitChanged)
                                         val descriptor = runCatching { proxy.open(checkNotNull(storage)) }.getOrNull()
                                         if (descriptor != null) {
                                             growing = proxy

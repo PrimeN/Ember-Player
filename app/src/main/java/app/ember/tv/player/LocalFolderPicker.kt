@@ -45,13 +45,15 @@ internal fun LocalFolderPicker(
     target: (android.view.View?) -> Unit = {},
 ) {
     var id by rememberSaveable { mutableStateOf<String?>(null) }
-    var access by remember { mutableStateOf(UsbMedia.permitted(context)) }
+    var access by remember { mutableStateOf(UsbMedia.access(context)) }
     var locations by remember { mutableStateOf<List<FolderLocation>>(emptyList()) }
     var ready by remember { mutableStateOf(false) }
     var unavailable by remember { mutableStateOf(false) }
+    var permissionRevision by remember { mutableIntStateOf(0) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (includePrivate) PrivateMedia.endPicker()
-        access = UsbMedia.permitted(context)
+        access = UsbMedia.access(context)
+        permissionRevision++
     }
     val current = id
     val label = current?.substringAfter(':')?.takeIf { it.isNotEmpty() }
@@ -65,10 +67,10 @@ internal fun LocalFolderPicker(
             else -> current.substringBefore(':') + ":"
         }
     }
-    LaunchedEffect(current, access, includePrivate) {
+    LaunchedEffect(current, access, permissionRevision, includePrivate) {
         ready = false
         unavailable = false
-        if (!access) return@LaunchedEffect
+        if (access == UsbMedia.Access.NONE) return@LaunchedEffect
         val signal = CancellationSignal()
         val cancel = currentCoroutineContext().job.invokeOnCompletion { signal.cancel() }
         try {
@@ -96,13 +98,19 @@ internal fun LocalFolderPicker(
         val confirm = remember { FocusRequester() }
         DialogHeading(stringResource(R.string.player_choose_media_folder))
         if (label != null) Text(label, color = Mute, maxLines = 2)
-        if (!access) {
+        if (access == UsbMedia.Access.NONE) {
             Text(stringResource(R.string.player_folder_permission_summary), color = Mute)
             PlayerAction(stringResource(R.string.player_folder_allow_access), primary = true) {
                 if (includePrivate) PrivateMedia.beginPicker()
                 permission.launch(UsbMedia.permissions(Build.VERSION.SDK_INT))
             }
         } else {
+            if (access == UsbMedia.Access.SELECTED) {
+                PlayerAction(stringResource(R.string.player_folder_choose_more_videos)) {
+                    if (includePrivate) PrivateMedia.beginPicker()
+                    permission.launch(UsbMedia.permissions(Build.VERSION.SDK_INT))
+                }
+            }
             val first = remember(current) { FocusRequester() }
             val listed = if (ready) locations else emptyList()
             LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(),

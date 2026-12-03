@@ -3,6 +3,7 @@ package app.ember.tv.player
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.AtomicFile
 import app.ember.tv.data.CacheKind
 import app.ember.tv.data.CachePolicy
@@ -49,7 +50,9 @@ internal object DeviceThumbnailDisk {
             val bytes = ByteArrayOutputStream()
             val output = DataOutputStream(bytes)
             output.writeLong(preview.duration)
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY
+                else Bitmap.CompressFormat.JPEG
+            check(bitmap.compress(format, 82, output))
             bytes.toByteArray().takeIf { it.size <= MAX_ENTRY_BYTES }
         }.getOrNull()
     }

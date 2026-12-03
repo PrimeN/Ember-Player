@@ -3,6 +3,8 @@ package app.ember.tv.player
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -48,33 +50,79 @@ internal enum class MediaAvailability {
 
         private fun content(context: Context, uri: Uri, open: Boolean): MediaAvailability {
             val externalDocuments = uri.authority == "com.android.externalstorage.documents"
-            val mediaStore = uri.authority == MediaStore.AUTHORITY &&
-                uri.pathSegments.firstOrNull()?.startsWith("picker") != true
-            val localProvider = LocalMediaFolders.owns(uri) || mediaStore || externalDocuments
-            val volume = if (!localProvider) null else UsbMedia.volume(uri.toString()) ?: if (externalDocuments) {
-                runCatching { DocumentsContract.getDocumentId(uri).substringBefore(':') }.getOrNull()?.takeUnless { it == "primary" }
-            } else null
-            if (volume != null && LocalMediaFolders.volumes(context).none { it.id.equals(volume, ignoreCase = true) }) return UNAVAILABLE
+            val collection = uri.pathSegments.firstOrNull()
+            val mediaStore = uri.authority == MediaStore.AUTHORITY && collection?.startsWith("picker") != true
+            val genericVolume = mediaStore && collection == MediaStore.VOLUME_EXTERNAL
+            val owned = LocalMediaFolders.owns(uri)
+            val localProvider = owned || mediaStore || externalDocuments
+            val volume = when {
+                externalDocuments -> runCatching {
+                    DocumentsContract.getDocumentId(uri).substringBefore(':').let { if (it == "home") "primary" else it }
+                }.getOrNull()
+                mediaStore && !genericVolume -> collection
+                owned -> runCatching { DocumentsContract.getDocumentId(uri).substringBefore(':') }.getOrNull()
+                else -> null
+            }
+            if (volume != null && !mounted(context, volume)) return UNAVAILABLE
             val resolver = context.contentResolver
+            // A generic "external" URI is a view across all volumes. Include recently unmounted
+            // volumes so an existing row can identify its real storage even after removal.
+            if (genericVolume) {
+                val args = Bundle().apply {
+                    if (Build.VERSION.SDK_INT >= 30) putBoolean(MediaStore.QUERY_ARG_INCLUDE_RECENTLY_UNMOUNTED_VOLUMES, true)
+                }
+                val actualVolume = try {
+                    resolver.query(uri, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), args, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else return UNAVAILABLE
+                    }
+                } catch (_: IllegalArgumentException) {
+                    null
+                } catch (_: FileNotFoundException) {
+                    return UNAVAILABLE
+                }
+                if (actualVolume != null && !mounted(context, actualVolume)) return UNAVAILABLE
+                // Without a row, MediaStore cannot distinguish deletion, lost access or unplugging.
+                if (!open && actualVolume != null) return AVAILABLE
+                return try { resolver.openAssetFileDescriptor(uri, "r")?.use { AVAILABLE } ?: UNAVAILABLE }
+                catch (_: FileNotFoundException) { UNAVAILABLE }
+            }
+            val provenMissing = localProvider && (!(owned || mediaStore) || UsbMedia.permitted(context))
             val column = when {
-                DocumentsContract.isDocumentUri(context, uri) || LocalMediaFolders.owns(uri) -> DocumentsContract.Document.COLUMN_DOCUMENT_ID
+                owned || DocumentsContract.isDocumentUri(context, uri) -> DocumentsContract.Document.COLUMN_DOCUMENT_ID
                 mediaStore -> MediaStore.MediaColumns._ID
                 else -> OpenableColumns.DISPLAY_NAME
             }
-            val metadata = try {
-                resolver.query(uri, arrayOf(column), null, null, null)?.use { it.moveToFirst() }
-            } catch (failure: FileNotFoundException) {
-                if (localProvider) return MISSING
-                null
-            } catch (_: IllegalArgumentException) {
-                null
+            if (!open) {
+                try {
+                    resolver.query(uri, arrayOf(column), null, null, null)?.use {
+                        if (it.moveToFirst()) return AVAILABLE
+                        return if (provenMissing) MISSING else UNAVAILABLE
+                    }
+                } catch (_: FileNotFoundException) {
+                    return if (provenMissing) MISSING else UNAVAILABLE
+                } catch (_: IllegalArgumentException) {
+                    // Some document providers only support opening the descriptor.
+                }
+                return UNAVAILABLE
             }
-            if (metadata == false) return MISSING
-            if (!open && metadata == true && !localProvider) return AVAILABLE
-            // An indexed media row can outlive the file backing it.
-            val descriptor = try { resolver.openAssetFileDescriptor(uri, "r") }
-            catch (_: FileNotFoundException) { return if (localProvider) MISSING else UNAVAILABLE }
-            return descriptor?.use { AVAILABLE } ?: UNAVAILABLE
+            return try { resolver.openAssetFileDescriptor(uri, "r")?.use { AVAILABLE } ?: UNAVAILABLE }
+            catch (_: FileNotFoundException) {
+                if (provenMissing && (volume == null || mounted(context, volume))) MISSING else UNAVAILABLE
+            }
+        }
+
+        fun treeOffline(context: Context, tree: Uri): Boolean {
+            if (!LocalMediaFolders.owns(tree) && tree.authority != "com.android.externalstorage.documents") return false
+            val volume = runCatching { DocumentsContract.getTreeDocumentId(tree).substringBefore(':') }.getOrNull()
+                ?: return false
+            return !mounted(context, if (volume == "home") "primary" else volume)
+        }
+
+        private fun mounted(context: Context, volume: String): Boolean {
+            if (volume == MediaStore.VOLUME_INTERNAL) return true
+            return LocalMediaFolders.volumes(context).any {
+                it.id.equals(volume, ignoreCase = true) || it.mediaStore.equals(volume, ignoreCase = true)
+            }
         }
 
         fun discardMissing(context: Context, uris: Set<String>) {
