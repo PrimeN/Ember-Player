@@ -8,6 +8,8 @@
 - Start supported local IAMF and MPEG-H tracks in mpv while decoding continues on devices that support seekable proxy descriptors.
 - Install verified updates through Android’s package sessions, report progress and results, and remove previous versions’ cached update files at startup.
 - Use theme colors for TV shortcuts and show advanced settings in search when Advanced settings is enabled.
+- Explain optional device media access on the first launch. Redesign Network and Folders with compact server and folder rows, an Add server action, and smaller connection dialogs.
+- Open View and sort from the library toolbar to choose Home, All files, or Folders, set list or grid layout, and change sorting and media filters.
 
 ## [1.0.2]
 

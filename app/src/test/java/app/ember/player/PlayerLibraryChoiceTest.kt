@@ -42,6 +42,16 @@ class PlayerLibraryChoiceTest {
         assertFalse(PlayerLibraryFilter.UNWATCHED.accepts(finished))
         assertTrue(PlayerLibraryFilter.UNWATCHED.accepts(PlayerLibraryMedia(media)))
     }
+    @Test fun metadataSortsRetainUnknownAndNeverDuplicateFiles() {
+        val playing = PlayerLibraryMedia(QueueMedia("content://media/video/1", "Later"), 45_000, 120_000, lastPlayed = 12)
+        val watched = PlayerLibraryMedia(QueueMedia("content://media/video/2", "Earlier"), 90_000, 90_000, lastPlayed = 32)
+        val unknown = PlayerLibraryMedia(QueueMedia("content://media/video/3", "First"))
+        val library = PlayerLibrarySnapshot(listOf(unknown, watched, playing))
+        fun order(sort: PlayerLibrarySort) = library.page(0, sort, PlayerLibraryFilter.ALL).entries.map { it.key }
+        assertEquals(listOf(watched.key, playing.key, unknown.key), order(PlayerLibrarySort.PLAYED))
+        assertEquals(listOf(playing.key, watched.key, unknown.key), order(PlayerLibrarySort.DURATION))
+        assertEquals(listOf(playing.key, unknown.key, watched.key), order(PlayerLibrarySort.STATUS))
+    }
     @Test fun oldOrCorruptBrowseChoicesHaveSafeDefaults() {
         assertEquals(PlayerLibraryFilter.ALL,PlayerLibraryFilter.from("removed-option"))
         assertEquals(PlayerLibrarySort.MODIFIED,PlayerLibrarySort.from(""))

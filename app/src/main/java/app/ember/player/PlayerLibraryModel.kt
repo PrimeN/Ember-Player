@@ -17,7 +17,9 @@ internal enum class PlayerLibraryFilter(val id:String,@androidx.annotation.Strin
     companion object {fun from(id:String)=entries.firstOrNull {it.id==id} ?: ALL}
 }
 internal enum class PlayerLibrarySort(val id:String,@androidx.annotation.StringRes val label:Int) {
-    MODIFIED("modified",R.string.ui_date_modified),NAME("name",R.string.ui_name_a_z);
+    MODIFIED("modified",R.string.ui_date_modified),NAME("name",R.string.ui_name_a_z),
+    PLAYED("played",R.string.player_library_sort_played),STATUS("status",R.string.player_library_sort_status),
+    DURATION("duration",R.string.player_library_sort_length);
     companion object {fun from(id:String)=entries.firstOrNull {it.id==id} ?: MODIFIED}
 }
 internal data class PlayerLibraryPage(val entries:List<PlayerLibraryMedia>,val next:Int?,val indexUnavailable:Boolean=false)
@@ -25,11 +27,14 @@ internal data class PlayerLibraryPage(val entries:List<PlayerLibraryMedia>,val n
 internal class PlayerLibraryCatalog(entries:List<PlayerLibraryMedia>,val indexUnavailable:Boolean=false) {
     val entries=entries.distinctBy {it.key}
     val byKey=this.entries.associateBy {it.key}
-    val ordered=PlayerLibrarySort.entries.associateWith {this.entries.sortedWith(comparator(it))}
+    val ordered=listOf(PlayerLibrarySort.NAME,PlayerLibrarySort.MODIFIED).associateWith {this.entries.sortedWith(comparator(it))}
     companion object {
         fun comparator(sort:PlayerLibrarySort):Comparator<PlayerLibraryMedia> = when(sort) {
             PlayerLibrarySort.NAME->compareBy<PlayerLibraryMedia,String>(NaturalOrder) {it.media.title}.thenBy {it.key}
             PlayerLibrarySort.MODIFIED->compareByDescending<PlayerLibraryMedia> {it.modified}.thenBy(NaturalOrder) {it.media.title}.thenBy {it.key}
+            PlayerLibrarySort.PLAYED->compareByDescending<PlayerLibraryMedia> {it.lastPlayed}.then(comparator(PlayerLibrarySort.NAME))
+            PlayerLibrarySort.DURATION->compareByDescending<PlayerLibraryMedia> {it.duration}.then(comparator(PlayerLibrarySort.NAME))
+            PlayerLibrarySort.STATUS->compareBy<PlayerLibraryMedia> {if(it.continuing)0 else if(it.watched)2 else 1}.then(comparator(PlayerLibrarySort.NAME))
         }
     }
 }
@@ -61,14 +66,34 @@ internal class PlayerLibrarySnapshot(
             yield(if(r>=recent.size || i<indexed.size && comparator.compare(indexed[i],recent[r])<=0)indexed[i++] else recent[r++])
         }
     }
+    private fun orderedByPlayback(sort:PlayerLibrarySort):Sequence<PlayerLibraryMedia> {
+        val recorded = positions.keys.mapNotNull {key->(catalog.byKey[key] ?: extra.byKey[key])?.let(::progress)}
+        val changed = recorded.filter {entry->when(sort) {
+            PlayerLibrarySort.PLAYED->entry.lastPlayed > 0
+            PlayerLibrarySort.DURATION->entry.duration > 0
+            PlayerLibrarySort.STATUS->entry.continuing || entry.watched
+            else->false
+        }}
+        val keys = changed.mapTo(hashSetOf()) {it.key}
+        val unranked = ordered(PlayerLibrarySort.NAME).filterNot {it.key in keys}
+        val ranked = changed.sortedWith(PlayerLibraryCatalog.comparator(sort))
+        return if(sort==PlayerLibrarySort.STATUS)
+            ranked.asSequence().filter {it.continuing} + unranked + ranked.asSequence().filter {it.watched}
+        else ranked.asSequence() + unranked
+    }
     fun page(offset:Int,sort:PlayerLibrarySort,filter:PlayerLibraryFilter,hidden:(String)->Boolean={false}):PlayerLibraryPage {
         require(offset>=0)
-        val source=if(filter==PlayerLibraryFilter.CONTINUING)continuing.asSequence() else ordered(sort)
+        val source=when {
+            filter==PlayerLibraryFilter.CONTINUING->continuing.asSequence()
+            sort==PlayerLibrarySort.MODIFIED||sort==PlayerLibrarySort.NAME->ordered(sort)
+            else->orderedByPlayback(sort)
+        }
         val values=source.filter {value->
             val saved=positions[value.key]
             val watched=saved!=null && saved.duration>0 && saved.position>=saved.duration*.95
             !hidden(value.media.uri) && when(filter) {
-                PlayerLibraryFilter.ALL,PlayerLibraryFilter.CONTINUING->true
+                PlayerLibraryFilter.ALL->true
+                PlayerLibraryFilter.CONTINUING->saved!=null && PositionStore.canResume(saved.position,saved.duration)
                 PlayerLibraryFilter.WATCHED->watched
                 PlayerLibraryFilter.UNWATCHED->!watched
             }

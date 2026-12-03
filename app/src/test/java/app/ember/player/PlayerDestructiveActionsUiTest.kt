@@ -27,6 +27,7 @@ class PlayerDestructiveActionsUiTest {
     private val context:Context get()=RuntimeEnvironment.getApplication()
     private lateinit var storage:PlayerUiStoreFixture
     @Before fun setup(){
+        dismissLibraryOnboarding(compose)
         storage=PlayerUiStoreFixture(context)
         val provider=context.packageManager.resolveContentProvider(context.packageName+".downloads",PackageManager.GET_META_DATA)!!
         FileProvider().attachInfo(context,provider)

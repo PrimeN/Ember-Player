@@ -8,23 +8,34 @@ import app.ember.tv.R
 import app.ember.tv.data.toHex
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Dns
+import app.ember.player.LibrarySourceEmpty
+import app.ember.player.LibrarySourceRow
+import app.ember.player.LocalPlayerTelevision
+import app.ember.tv.ui.TvTokens
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.ember.tv.data.Prefs
 import app.ember.tv.ui.TvDialog
-import app.ember.tv.ui.DialogHeading
 import app.ember.tv.ui.TvTextField
 import app.ember.tv.ui.Chip
 import app.ember.tv.ui.ButtonRow
 import kotlinx.coroutines.*
 
 @Composable
-internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
+internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0,modifier:Modifier=Modifier) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
     val scope=rememberCoroutineScope()
@@ -36,10 +47,11 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
     var edit by remember {mutableStateOf(false)}
     var browse by remember {mutableStateOf<NetworkAccount?>(null)}
     var error by remember {mutableStateOf<String?>(null)}
+    var loading by remember { mutableStateOf(true) }
     var handledRequest by remember {mutableStateOf(false)}
     LaunchedEffect(store,refresh,revision) {
         val loaded=withContext(Dispatchers.IO){runCatching {store.read()}.getOrNull()}
-        readError=loaded==null
+        loading=false;readError=loaded==null
         if(loaded!=null){accounts=loaded;error=null} else error=uiResources.getString(R.string.ui_could_not_update_encrypted_folder_storage)
         if(loaded!=null && !handledRequest && activity.intent.getStringExtra("network.profile")==profile) {
             handledRequest=true
@@ -47,13 +59,34 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
             if(id!=null){browse=accounts.firstOrNull {it.id==id};if(browse==null)error=uiResources.getString(R.string.ui_this_saved_folder_was_removed_add_it_again_to)}
         }
     }
-    app.ember.player.PlayerSection(stringResource(R.string.tx_network_folders)) {
-        LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            item {PlayerAction(uiResources.getString(R.string.ui_add_network_folder)){edit=true}}
-            items(accounts,key={it.id}) {a->PlayerAction(a.label){browse=a}}
+    val addFocus = remember { FocusRequester() }
+    Box(modifier.fillMaxWidth()) {
+        if (accounts.isEmpty() && error == null && !loading) {
+            LibrarySourceEmpty(stringResource(R.string.player_network_empty), stringResource(R.string.player_network_empty_detail),
+                Icons.Outlined.Dns, Modifier.align(Alignment.Center))
+        } else {
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 66.dp)) {
+                items(accounts, key = { it.id }) { account ->
+                    val endpoint = remember(account.address) { runCatching { NetworkLocation.parse(account.address) }.getOrNull() }
+                    val detail = endpoint?.let { "${it.scheme.uppercase(java.util.Locale.ROOT)} · ${it.host}" }
+                    LibrarySourceRow(account.label, detail, Icons.Outlined.Dns) { browse = account }
+                }
+                error?.let { item { app.ember.player.PlayerErrorText(it) } }
+                if (readError) item {
+                    app.ember.player.SavedListRecoveryControls(R.string.ui_reset_saved_network_folders,R.string.ui_reset_saved_network_folders_warning,store::resetUnreadable){revision++}
+                }
+            }
         }
-        error?.let {app.ember.player.PlayerErrorText(it)}
-        if(readError)app.ember.player.SavedListRecoveryControls(R.string.ui_reset_saved_network_folders,R.string.ui_reset_saved_network_folders_warning,store::resetUnreadable){revision++}
+        PlayerAction(stringResource(R.string.player_network_add), Icons.Outlined.Add,
+            Modifier.align(Alignment.BottomEnd).padding(bottom = 12.dp, end = 4.dp).focusRequester(addFocus),
+            primary = true) { edit = true }
+    }
+    if (LocalPlayerTelevision.current) app.ember.tv.ui.RestoreToolbarFocus(edit, addFocus)
+    if (LocalPlayerTelevision.current && !loading && accounts.isEmpty() && !edit && browse == null) {
+        LaunchedEffect(Unit) { withFrameNanos {}; addFocus.requestFocus() }
+    }
+    if (edit || browse != null) {
         if(edit) {
             var label by remember {mutableStateOf("")};var address by remember {mutableStateOf("")}
             var user by remember {mutableStateOf("")};var password by remember {mutableStateOf("")}
@@ -89,10 +122,10 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
             }
             DisposableEffect(Unit) {onDispose {shareJob?.cancel()}}
             LaunchedEffect(address,user,password,domain,unencryptedSmb,unsignedSmb) {shareJob?.cancel();shares=emptyList();note=null}
-            TvDialog({if(!saving)edit=false},width=540.dp,resizeForKeyboard=true) {
-                LazyColumn(Modifier.fillMaxWidth().weight(1f,false),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    item {DialogHeading(uiResources.getString(R.string.ui_add_network_folder))}
-                    item {Text(stringResource(R.string.tx_smb3_encrypted_smb_server_share_sftp),style=androidx.tv.material3.MaterialTheme.typography.bodySmall)}
+            val sftp = address.trim().startsWith("sftp://", ignoreCase = true)
+            TvDialog({if(!saving)edit=false},width=480.dp,height=420.dp,resizeForKeyboard=true,contentPadding=16.dp) {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f,false),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    item {CompactNetworkHeading(uiResources.getString(R.string.player_network_add))}
                     item {NetworkField(uiResources.getString(R.string.ui_name),label){label=it}}
                     item {NetworkField(uiResources.getString(R.string.ui_address),address){address=it}}
                     item {ButtonRow(spacing=8.dp) {
@@ -120,7 +153,6 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
                     items(servers,key={"server:"+it.address}) {server->PlayerAction(server.name){finding=false;address=server.address;if(label.isBlank())label=server.name}}
                     items(shares,key={"share:"+it}) {share->PlayerAction(share){address=NetworkLocation.parse(address,allowSmbRoot=true).smbShare(share);if(label.isBlank())label=share;shares=emptyList()}}
                     item {NetworkField(uiResources.getString(R.string.ui_username),user){user=it}}
-                    val sftp=address.trim().startsWith("sftp://")
                     if(sftp)item {ButtonRow {
                         Chip(uiResources.getString(R.string.ui_password),selected=authentication=="password"){authentication="password"}
                         Chip(uiResources.getString(R.string.ui_private_key),selected=authentication=="key"){authentication="key"}
@@ -135,9 +167,13 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
                         }}
                         item {NetworkField(uiResources.getString(R.string.ui_private_key_passphrase_optional),keyPassphrase,true){keyPassphrase=it}}
                     }
-                    item {NetworkField(uiResources.getString(R.string.ui_smb_domain_optional),domain){domain=it}}
-                    item {NetworkField(uiResources.getString(R.string.ui_sftp_verified_sha256_fingerprint_optional),fingerprint){fingerprint=it}}
+                    if(address.trim().startsWith("smb://",ignoreCase=true)) item {NetworkField(uiResources.getString(R.string.ui_smb_domain_optional),domain){domain=it}}
+                    if(sftp) item {NetworkField(uiResources.getString(R.string.ui_sftp_verified_sha256_fingerprint_optional),fingerprint){fingerprint=it}}
                     if(sftp)item {Text(uiResources.getString(R.string.ui_leave_the_fingerprint_empty_to_verify_and_confirm_the),style=androidx.tv.material3.MaterialTheme.typography.bodySmall)}
+                    item {
+                        Text(stringResource(R.string.tx_smb3_encrypted_smb_server_share_sftp), fontSize = TvTokens.Type.Caption.sp,
+                            lineHeight = 16.sp, color = app.ember.tv.ui.Mute)
+                    }
                     if(address.trim().startsWith("smb://",ignoreCase=true))item {
                         Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             Chip(uiResources.getString(R.string.ui_smb_guest_older),selected=unsignedSmb){unsignedSmb=!unsignedSmb}
@@ -147,7 +183,8 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
                         }
                     }
                     note?.let {item {app.ember.player.PlayerFeedbackText(it)}}
-                    item {Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                         app.ember.player.PlayerAction(if(saving)uiResources.getString(R.string.ui_saving) else uiResources.getString(R.string.ui_save),primary=true,enabled=!saving) {if(!saving&&!importing)scope.launch {
                             note=null
                             val pin=NetworkLocation.normalizeFingerprint(fingerprint)
@@ -164,7 +201,6 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
                             if(updated!=null){accounts=updated;edit=false}else note=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_encrypted_storage_is_unavailable_the_folder_was_not_saved))
                         }}
                         app.ember.player.PlayerAction(uiResources.getString(R.string.ui_cancel)){if(!saving)edit=false}
-                    }}
                 }
             }
         }
@@ -193,8 +229,8 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
                 catch(_:Exception){note=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_could_not_open_this_folder_check_its_address_credentials))}
                 finally {busy=false}
             }
-            hostKey?.let {fingerprint->TvDialog({if(!trusting){hostKey=null;browse=null}},width=560.dp,scrollContent=true) {
-                DialogHeading(uiResources.getString(R.string.ui_verify_sftp_server))
+            hostKey?.let {fingerprint->TvDialog({if(!trusting){hostKey=null;browse=null}},width=480.dp,contentPadding=16.dp,scrollContent=true) {
+                CompactNetworkHeading(uiResources.getString(R.string.ui_verify_sftp_server))
                 val server=NetworkLocation.parse(account.address)
                 Text("${server.host}:${server.port}")
                 androidx.compose.foundation.text.selection.SelectionContainer {Text(fingerprint)}
@@ -226,9 +262,9 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
                 } catch(e:SftpHostKeyMismatchException) {cleanup?.close();note=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_the_sftp_server_host_key_does_not_match_the))}
                   catch(_:Exception) {cleanup?.close();note=app.ember.player.PlayerFeedback(uiResources.getString(R.string.ui_could_not_start_file_playback))}
             }
-            if(hostKey==null)TvDialog({browse=null},width=620.dp,scrollContent=true) {
+            if(hostKey==null)TvDialog({browse=null},width=550.dp,height=460.dp,contentPadding=16.dp,scrollContent=true) {
                 androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    DialogHeading(account.label,Modifier.weight(1f))
+                    CompactNetworkHeading(account.label,Modifier.weight(1f))
                     app.ember.tv.ui.DialogClose({browse=null})
                 }
                 Text(if(path.isEmpty())uiResources.getString(R.string.ui_root_folder) else path,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
@@ -288,9 +324,20 @@ internal fun NetworkFilesPanel(activity:MediaFilesActivity,refresh:Int=0) {
     }
 }
 @Composable
+private fun CompactNetworkHeading(label: String, modifier: Modifier = Modifier) {
+    Text(label, modifier.semantics { heading() }, fontSize = TvTokens.Type.Section.sp,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+}
+
+@Composable
 private fun NetworkField(label:String,value:String,secret:Boolean=false,change:(String)->Unit) {
-    Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        Text(label,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
-        TvTextField(value,change,Modifier.fillMaxWidth(),placeholder=label,password=secret)
+    if (LocalPlayerTelevision.current) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.width(105.dp), fontSize = TvTokens.Type.Compact.sp)
+            TvTextField(value, change, Modifier.weight(1f).semantics { contentDescription = label },
+                password = secret, compact = true, fontSize = TvTokens.Type.CompactBody.sp, lineHeight = 18.sp)
+        }
+    } else {
+        TvTextField(value, change, Modifier.fillMaxWidth(), placeholder = label, password = secret)
     }
 }

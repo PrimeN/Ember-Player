@@ -73,6 +73,7 @@ fun TvTextField(
     /** Search uses the shared glass surface; other forms keep their established field style. */
     glass: Boolean = false,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
@@ -124,7 +125,8 @@ fun TvTextField(
             .then(if (glass) Modifier.glassSurface(RoundedCornerShape(TvTokens.Shape.Pill.dp))
                 else Modifier.background(PanelHi, RoundedCornerShape(TvTokens.Shape.Control.dp)))
             .focusCue(focused,if (glass) TvTokens.Shape.Pill else TvTokens.Shape.Control,ControlStateCue.edge(PanelHi))
-            .heightIn(min=maxOf(56.dp,minHeight)).padding(14.dp),
+            .heightIn(min = maxOf(if (compact) 42.dp else 56.dp, minHeight))
+            .padding(if (compact) 8.dp else 14.dp),
     ) {
         BasicTextField(
             value = current,

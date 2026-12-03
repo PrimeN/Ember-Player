@@ -17,6 +17,18 @@ class Prefs(context:Context) {
     var networkMediaPreviews:Boolean
         get()=sp.getBoolean("networkMediaPreviews",true)
         set(value) {sp.edit {putBoolean("networkMediaPreviews",value)}}
+    var deviceAccessExplained: Boolean
+        get() = sp.getBoolean("deviceAccessExplained", false)
+        set(value) { sp.edit { putBoolean("deviceAccessExplained", value) } }
+    var playerLibraryFiles: Boolean
+        get() = decoded("playerLibraryFiles", false)
+        set(value) = put("playerLibraryFiles", value)
+    var playerFolderGrid: Boolean
+        get() = decoded("playerFolderGrid", false)
+        set(value) = put("playerFolderGrid", value)
+    var playerFolderSort: String
+        get() = decoded("playerFolderSort", "name")
+        set(value) = put("playerFolderSort", value)
     var playerLibraryGrid:Boolean
         get()=decoded("playerLibraryGrid",true)
         set(value)=put("playerLibraryGrid",value)

@@ -48,6 +48,7 @@ class ReleaseLibraryScreenshotsTest {
     @get:Rule(order=0) val enabled=captureEnabled()
     @get:Rule(order=1) val compose=createAndroidComposeRule<MediaFilesActivity>()
     private fun capture(name:String, toolbarAction:String) {
+        dismissLibraryOnboarding(compose)
         compose.onNode(
             hasText("Home") and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading)
         ).assertIsDisplayed()
@@ -60,7 +61,32 @@ class ReleaseLibraryScreenshotsTest {
     }
     @Test fun phone()=capture("mobile", "Open file")
     @Test @Config(qualifiers="sw600dp-w960dp-h600dp-land-xhdpi") fun tablet()=capture("tablet", "Open file")
-    @Test @Config(qualifiers="w960dp-h540dp-land-television-xhdpi") fun television()=capture("tv", "Browse library")
+    @Test @Config(qualifiers="w960dp-h540dp-land-television-xhdpi") fun television()=capture("tv", "View and sort")
+    @Test @Config(qualifiers="w960dp-h540dp-land-television-xhdpi")
+    fun televisionBrowser() {
+        val dialog = compose.onNode(isDialog())
+        fun tap(label: String, inDialog: Boolean = false) {
+            val node = hasText(label) and hasClickAction()
+            compose.onNode(if (inDialog) node and hasAnyAncestor(isDialog()) else node)
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+        }
+        compose.onNodeWithText("Access device media").assertIsDisplayed()
+        dialog.saveScreenshot("device-media-access")
+        dismissLibraryOnboarding(compose)
+        compose.onNodeWithContentDescription("View and sort").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        dialog.saveScreenshot("tv-view-and-sort")
+        tap("Folders", inDialog = true)
+        tap("Done", inDialog = true)
+        compose.onNodeWithText("Add a media folder").assertIsDisplayed()
+        compose.onRoot().saveScreenshot("tv-folders")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        tap("Network")
+        compose.onNodeWithText("No saved servers").assertIsDisplayed()
+        compose.onRoot().saveScreenshot("tv-network")
+        tap("Add server")
+        dialog.saveScreenshot("tv-add-server")
+    }
+
 }
 
 @RunWith(RobolectricTestRunner::class)

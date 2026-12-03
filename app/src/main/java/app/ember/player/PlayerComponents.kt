@@ -63,7 +63,7 @@ internal fun PlayerConfirmationDialog(title:String,message:String,confirmLabel:S
 }
 
 @Composable
-internal fun PlayerFileRow(name:String,directory:Boolean,modifier:Modifier=Modifier,selected:Boolean=false,preview:BrowserPreview=BrowserPreview(),audio:Boolean=false,click:()->Unit) {
+internal fun PlayerFileRow(name:String,directory:Boolean,modifier:Modifier=Modifier,selected:Boolean=false,preview:BrowserPreview=BrowserPreview(),audio:Boolean=false,compact:Boolean=false,click:()->Unit) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
     val scheme=MaterialTheme.colorScheme
@@ -72,13 +72,13 @@ internal fun PlayerFileRow(name:String,directory:Boolean,modifier:Modifier=Modif
     },container=if(selected)scheme.primaryContainer else scheme.surfaceVariant,focusedContainer=scheme.primary,
         contentColor=if(selected)scheme.onPrimaryContainer else scheme.onSurfaceVariant,
         focusedContent=scheme.onPrimary,outline=false,focusedScale=1f) {
-        Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(80.dp,45.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(TvTokens.Shape.Card.dp)),contentAlignment=Alignment.Center) {
+        Row(Modifier.fillMaxWidth().padding(if(compact)8.dp else 12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(if(compact)44.dp else 80.dp,if(compact)33.dp else 45.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(TvTokens.Shape.Card.dp)),contentAlignment=Alignment.Center) {
                 if(!directory&&preview.bitmap!=null)Image(preview.bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-                else Icon(if(directory)Icons.Outlined.Folder else if(audio)Icons.Outlined.AudioFile else Icons.Outlined.Movie,null,Modifier.size(32.dp))
+                else Icon(if(directory)Icons.Outlined.Folder else if(audio)Icons.Outlined.AudioFile else Icons.Outlined.Movie,null,Modifier.size(if(compact)23.dp else 32.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(name,style=androidx.tv.material3.MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(name,style=if(compact)androidx.tv.material3.MaterialTheme.typography.bodyMedium else androidx.tv.material3.MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(!directory&&preview.duration>0)Text(playerMediaTime(preview.duration),style=androidx.tv.material3.MaterialTheme.typography.bodySmall.copy(fontFeatureSettings="tnum"))
             }
             if(selected)Icon(Icons.Outlined.Check,uiResources.getString(R.string.ui_selected),Modifier.size(20.dp))

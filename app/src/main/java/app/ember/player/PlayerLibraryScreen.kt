@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ViewList
-import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -45,34 +44,36 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
     var destinationName by rememberSaveable {mutableStateOf(if(activity.intent.hasExtra("network.account"))"NETWORK" else "VIDEOS")}
     val destination=PlayerLibraryDestination.entries.firstOrNull {it.name==destinationName} ?: PlayerLibraryDestination.VIDEOS
     val television=LocalPlayerTelevision.current
-    val browseFocus = remember { FocusRequester() }
-    var restoreBrowseFocus by remember { mutableStateOf(false) }
+    val viewFocus = remember { FocusRequester() }
+    var restoreViewFocus by remember { mutableStateOf(false) }
     var browseMenu by remember { mutableStateOf(false) }
+    var viewMenu by rememberSaveable { mutableStateOf(false) }
     var folderUri by rememberSaveable {mutableStateOf<String?>(null)}
     var query by rememberSaveable {mutableStateOf("")}
     var search by rememberSaveable {mutableStateOf(false)}
     fun go(value:PlayerLibraryDestination,restoreFocus:Boolean=false) {
         destinationName=value.name;search=false;query=""
-        if (restoreFocus && television) restoreBrowseFocus = true
+        if (restoreFocus && television) restoreViewFocus = true
     }
-    LaunchedEffect(restoreBrowseFocus) {
-        if (restoreBrowseFocus) {
+    LaunchedEffect(restoreViewFocus) {
+        if (restoreViewFocus) {
             withFrameNanos {}
-            runCatching { browseFocus.requestFocus() }
-            restoreBrowseFocus = false
+            runCatching { viewFocus.requestFocus() }
+            restoreViewFocus = false
         }
     }
-    if (television) RestoreToolbarFocus(browseMenu, browseFocus)
+    if (television) RestoreToolbarFocus(viewMenu, viewFocus)
     val moreFocus = remember { FocusRequester() }
     var menu by remember {mutableStateOf(false)}
     var stream by remember {mutableStateOf(false)}
     var clearingRecent by remember {mutableStateOf(false)}
-    var filterMenu by remember {mutableStateOf(false)}
-    var sortMenu by remember {mutableStateOf(false)}
-    if (television) RestoreToolbarFocus(menu || filterMenu || sortMenu || stream || clearingRecent, moreFocus)
+    if (television) RestoreToolbarFocus(menu || browseMenu || stream || clearingRecent, moreFocus)
     var notice by remember {mutableStateOf<String?>(null)}
     var localRevision by rememberSaveable {mutableIntStateOf(0)}
-    var grid by remember {mutableStateOf(prefs.playerLibraryGrid)}
+    var filesMode by remember { mutableStateOf(prefs.playerLibraryFiles) }
+    var grid by remember { mutableStateOf(prefs.playerLibraryGrid) }
+    var folderGrid by remember { mutableStateOf(prefs.playerFolderGrid) }
+    var folderSort by remember { mutableStateOf(prefs.playerFolderSort) }
     var filter by remember {mutableStateOf(PlayerLibraryFilter.from(prefs.playerLibraryFilter))}
     var sort by remember {mutableStateOf(PlayerLibrarySort.from(prefs.playerLibrarySort))}
     val scope=rememberCoroutineScope()
@@ -83,7 +84,16 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
     var opening by remember {mutableStateOf(false)}
     var openingJob by remember {mutableStateOf<Job?>(null)}
     fun settings(){activity.startActivity(Intent(activity,PlayerSettingsActivity::class.java))}
-    fun toggleSearch(){destinationName=PlayerLibraryDestination.VIDEOS.name;search=!search;if(!search)query=""}
+    fun toggleSearch(inFolders: Boolean = false) {
+        if (!inFolders) destinationName = PlayerLibraryDestination.VIDEOS.name
+        search = !search
+        if (!search) query = ""
+    }
+    fun home() {
+        filesMode = false
+        prefs.playerLibraryFiles = false
+        go(PlayerLibraryDestination.VIDEOS, restoreFocus = true)
+    }
     fun play(media:QueueMedia) {
         if(opening||PrivateMedia.hidden(media.uri))return
         opening=true;notice=null
@@ -96,30 +106,36 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
             finally {opening=false}
         }
     }
-    BackHandler(enabled=opening||search||destination!=PlayerLibraryDestination.VIDEOS) {
+    BackHandler(enabled=opening||search||filesMode||destination!=PlayerLibraryDestination.VIDEOS) {
         if(opening){openingJob?.cancel();opening=false}
-        else if(search){search=false;query="";if (television) restoreBrowseFocus = true}
-        else go(PlayerLibraryDestination.VIDEOS,restoreFocus=true)
+        else if(search){search=false;query="";if (television) restoreViewFocus = true}
+        else if (destination != PlayerLibraryDestination.VIDEOS) go(PlayerLibraryDestination.VIDEOS, restoreFocus = true)
+        else home()
     }
     val tablet = !television && isPlayerTablet()
     val phone = !television && !tablet
     val videos = destination == PlayerLibraryDestination.VIDEOS
     val canOpenFiles = !preparing && !opening
     val title = uiResources.getString(when {
-        search -> R.string.ui_search
+        search && videos -> R.string.ui_search
+        videos && filesMode -> R.string.player_library_files_mode
         videos -> R.string.ui_library_home
         television -> destination.label
         else -> R.string.ui_library_files
     })
     val tools: @Composable RowScope.() -> Unit = {
         if (television) {
-            LibraryToolbarAction(uiResources.getString(R.string.ui_browse_library), Icons.Outlined.FolderOpen,
-                Modifier.focusRequester(browseFocus)) { browseMenu = true }
-            LibraryToolbarAction(uiResources.getString(R.string.ui_search_media), Icons.Outlined.Search,
-                Modifier.semantics { selected = search }, onClick = ::toggleSearch)
+            if (videos || destination == PlayerLibraryDestination.FOLDERS) {
+                LibraryToolbarAction(uiResources.getString(R.string.ui_search_media), Icons.Outlined.Search,
+                    Modifier.semantics { selected = search }) { toggleSearch(destination == PlayerLibraryDestination.FOLDERS) }
+            }
         } else {
             LibraryToolbarAction(uiResources.getString(if (canOpenFiles) R.string.ui_open_file else R.string.ui_preparing_files),
                 Icons.AutoMirrored.Outlined.InsertDriveFile, enabled = canOpenFiles, onClick = openFiles)
+        }
+        if (videos || destination == PlayerLibraryDestination.FOLDERS) {
+            LibraryToolbarAction(uiResources.getString(R.string.player_library_view_sort), Icons.Outlined.Tune,
+                Modifier.focusRequester(viewFocus)) { viewMenu = true }
         }
         LibraryToolbarAction(uiResources.getString(R.string.ui_more_options), Icons.Outlined.MoreVert,
             Modifier.focusRequester(moreFocus)) { menu = true }
@@ -144,7 +160,7 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
                     homeSelected = videos && !search,
                     filesSelected = !search && !videos,
                     searchSelected = search,
-                    home = { go(PlayerLibraryDestination.VIDEOS) },
+                    home = ::home,
                     files = {
                         if (destination != PlayerLibraryDestination.FOLDERS) {
                             folderUri = null
@@ -152,14 +168,19 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
                         }
                     },
                     settings = ::settings,
-                    search = ::toggleSearch,
+                    search = { toggleSearch() },
                 )
             }
         },
     ) { padding ->
         val dockPadding = padding.calculateBottomPadding()
         Column(Modifier.fillMaxSize()) {
-            if (television) TvLibraryHeading(title, tools) else TouchLibraryHeading(title, tools)
+            if (television) TvLibraryHeading(title, back = when {
+                !videos -> ({ go(PlayerLibraryDestination.VIDEOS, restoreFocus = true) })
+                filesMode -> ::home
+                else -> null
+            }, tools = tools)
+            else TouchLibraryHeading(title, tools)
             if (!television && !videos) {
                 LibraryFilesNavigation(destination, Modifier.padding(bottom = 8.dp)) {
                     folderUri = null
@@ -167,7 +188,8 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
                 }
             }
             if(search) {
-                PlayerSearchField(query,{query=it.take(120)},uiResources.getString(R.string.ui_search_videos),searchFocus)
+                val placeholder = if (videos) R.string.ui_search_videos else R.string.ui_search_this_folder
+                PlayerSearchField(query,{query=it.take(120)},uiResources.getString(placeholder),searchFocus)
                 LaunchedEffect(Unit){withFrameNanos {};runCatching {searchFocus.requestFocus()}}
                 Spacer(Modifier.height(8.dp))
             }
@@ -176,17 +198,29 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
                     if(destination==PlayerLibraryDestination.VIDEOS)PlayerVideos(activity,version,query,search,grid,filter,sort,::play,
                         background?.takeUnless {BackgroundAudioService.currentIsPrivate()},casting?.takeIf {it.ready&&it.error==null},notice,
                         {uri->folderUri=uri;go(PlayerLibraryDestination.FOLDERS, restoreFocus=television)},catalogRevision=localRevision,
-                        addFiles=openFiles.takeIf { canOpenFiles }, phone=phone, bottomPadding=dockPadding,
+                        addFiles=openFiles.takeIf { canOpenFiles }, phone=phone, bottomPadding=dockPadding, flatFiles=filesMode,
                         shortcuts={ target -> folderUri=null;go(target, restoreFocus=television) })
-                    else Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    else if (destination == PlayerLibraryDestination.NETWORK) {
+                        NetworkFilesPanel(activity, version, Modifier.weight(1f).fillMaxHeight().padding(bottom = dockPadding))
+                    } else Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState())
                         .padding(top=8.dp,bottom=20.dp+dockPadding),verticalArrangement=Arrangement.spacedBy(16.dp)) {
                         when(destination) {
-                            PlayerLibraryDestination.FOLDERS->{DeviceFilesPanel(activity,version,folderUri);UsbFilesPanel(activity,version);DirectUsbPanel(activity,version);PlayerSection(uiResources.getString(R.string.ui_saved_folder_library)){MediaLibraryPanel(activity,version,showTitle=false)}}
-                            PlayerLibraryDestination.NETWORK->NetworkFilesPanel(activity,version)
+                            PlayerLibraryDestination.FOLDERS -> DeviceFilesPanel(activity, version, folderUri, folderGrid, folderSort,
+                                externalSearch = query.takeIf { search }) {
+                                var storageTools by rememberSaveable { mutableStateOf(false) }
+                                PlayerAction(uiResources.getString(R.string.player_folder_storage_tools),
+                                    if (storageTools) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore) {
+                                    storageTools = !storageTools
+                                }
+                                if (storageTools) {
+                                    UsbFilesPanel(activity,version)
+                                    DirectUsbPanel(activity,version)
+                                    PlayerSection(uiResources.getString(R.string.ui_saved_folder_library)) { MediaLibraryPanel(activity,version,showTitle=false) }
+                                }
+                            }
                             PlayerLibraryDestination.PLAYLISTS->PlaylistsPanel(activity,version+localRevision)
                             PlayerLibraryDestination.DOWNLOADS->DownloadsPanel(activity)
                             PlayerLibraryDestination.PRIVATE->PrivateMediaPanel(activity)
-                            else->Unit
                         }
                     }
                 }
@@ -194,9 +228,9 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
         }
     }
     LaunchedEffect(Unit) {
-        if (television) {
+        if (television && videos) {
             withFrameNanos {}
-            runCatching { browseFocus.requestFocus() }
+            runCatching { viewFocus.requestFocus() }
         }
     }
     if (browseMenu) OptionMenu(uiResources.getString(R.string.ui_browse_library),
@@ -207,26 +241,37 @@ internal fun PlayerLibraryScreen(activity:MediaFilesActivity,version:Int,prepari
                 go(target)
             }
         }, { browseMenu = false })
-    if(filterMenu)OptionMenu(uiResources.getString(R.string.ui_show_media),PlayerLibraryFilter.entries.map {value->MenuOption(uiResources.getString(value.label),filter==value){filter=value;prefs.playerLibraryFilter=value.id}},{filterMenu=false})
-    if(sortMenu)OptionMenu(uiResources.getString(R.string.ui_sort_media),PlayerLibrarySort.entries.map {value->MenuOption(uiResources.getString(value.label),sort==value){sort=value;prefs.playerLibrarySort=value.id}},{sortMenu=false})
+    if (viewMenu) {
+        val mode = when {
+            destination == PlayerLibraryDestination.FOLDERS -> LibraryViewMode.FOLDERS
+            filesMode -> LibraryViewMode.FILES
+            else -> LibraryViewMode.HOME
+        }
+        PlayerLibraryViewDialog(LibraryViewOptions(mode, grid, folderGrid, sort, folderSort, filter), { viewMenu = false }) { next ->
+            grid = next.grid; prefs.playerLibraryGrid = next.grid
+            folderGrid = next.folderGrid; prefs.playerFolderGrid = next.folderGrid
+            sort = next.sort; prefs.playerLibrarySort = next.sort.id
+            folderSort = next.folderSort; prefs.playerFolderSort = next.folderSort
+            filter = next.filter; prefs.playerLibraryFilter = next.filter.id
+            if (next.mode == LibraryViewMode.FOLDERS) {
+                if (destination != PlayerLibraryDestination.FOLDERS) {
+                    folderUri = null
+                    go(PlayerLibraryDestination.FOLDERS)
+                }
+            } else {
+                filesMode = next.mode == LibraryViewMode.FILES
+                prefs.playerLibraryFiles = filesMode
+                if (!videos) go(PlayerLibraryDestination.VIDEOS)
+            }
+            viewMenu = false
+        }
+    }
     if (menu) {
         val options = buildList {
             if (television && canOpenFiles) {
                 add(MenuOption(uiResources.getString(R.string.ui_open_file), icon = Icons.AutoMirrored.Outlined.InsertDriveFile, onPick = openFiles))
             }
-            if (videos) {
-                val filterLabel = uiResources.getString(R.string.ui_label_value,
-                    uiResources.getString(R.string.ui_show_media), uiResources.getString(filter.label))
-                val sortLabel = uiResources.getString(R.string.ui_label_value,
-                    uiResources.getString(R.string.ui_sort_media), uiResources.getString(sort.label))
-                add(MenuOption(filterLabel, icon = Icons.Outlined.FilterAlt) { filterMenu = true })
-                add(MenuOption(sortLabel, icon = Icons.AutoMirrored.Outlined.Sort) { sortMenu = true })
-                val viewLabel = uiResources.getString(if (grid) R.string.ui_list_view else R.string.ui_grid_view)
-                add(MenuOption(viewLabel, icon = if (grid) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView) {
-                    grid = !grid
-                    prefs.playerLibraryGrid = grid
-                })
-            }
+            if (television) add(MenuOption(uiResources.getString(R.string.ui_browse_library), icon = Icons.Outlined.FolderOpen) { browseMenu = true })
             if (television) add(MenuOption(uiResources.getString(R.string.ui_settings), icon = Icons.Outlined.Settings, onPick = ::settings))
             add(MenuOption(uiResources.getString(R.string.ui_open_stream_url), icon = Icons.Outlined.Link) { stream = true })
             add(MenuOption(uiResources.getString(R.string.ui_refresh_library_view), icon = Icons.Outlined.Refresh) { localRevision++ })

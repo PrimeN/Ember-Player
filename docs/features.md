@@ -63,6 +63,18 @@ Format support depends on the core, device decoders, audio output and display. H
 [Build from source](building.md) · [Privacy](privacy.md) · [Back to Ember Player](../README.md)
 
 
+## Library views
+
+Open **View and sort** from the library toolbar. Choose **Home** for the media
+shelves, **All files** to browse the full catalog, or **Folders** for saved
+device folders. Media and folder layouts are saved separately. The media
+catalog can sort by name, date modified, last played, watch status, or saved
+duration. Folder browsing supports name, date modified, and size.
+
+On first launch, Ember Player can ask for Android media permission. You can
+defer the request and keep using individually selected files and folders. In
+**Network**, use **Add server** to save a connection.
+
 ## App updates
 
 In GitHub builds, go to **Settings → About → Updates** to check for a newer

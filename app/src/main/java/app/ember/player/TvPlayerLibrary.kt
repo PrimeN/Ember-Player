@@ -1,6 +1,10 @@
 package app.ember.player
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.ui.res.stringResource
+import app.ember.tv.R
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,13 +26,14 @@ import app.ember.tv.ui.ToolbarHint
 import app.ember.tv.ui.TvTokens
 
 @Composable
-internal fun TvLibraryHeading(title: String, tools: @Composable RowScope.() -> Unit) {
+internal fun TvLibraryHeading(title: String, back: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayerBrandMark(28.dp)
+        if (back == null) PlayerBrandMark(28.dp)
+        else LibraryToolbarAction(stringResource(R.string.ui_back), Icons.AutoMirrored.Outlined.ArrowBack, onClick = back)
         Text(
             title,
             Modifier.weight(1f).semantics { heading() },

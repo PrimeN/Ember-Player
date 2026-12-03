@@ -111,6 +111,24 @@ internal class MediaLibrary(context:Context,
         db.beginTransaction()
         try {block();db.setTransactionSuccessful()}finally {db.endTransaction()}
     }
+    data class FolderStats(val count: Int, val modified: Long, val bytes: Long)
+    fun folderStats(roots: List<DeviceFolder>, check: () -> Unit): Map<String, FolderStats> =
+        roots.associate { folder ->
+            var count = 0
+            var modified = 0L
+            var bytes = 0L
+            db.query("SELECT uri, modified, size FROM media WHERE root=?", arrayOf(digest(folder.uri))).use { cursor ->
+                while (cursor.moveToNext()) {
+                    check()
+                    if (hidden(cursor.getString(0))) continue
+                    count++
+                    modified = maxOf(modified, cursor.getLong(1))
+                    bytes += cursor.getLong(2).coerceIn(0L, Long.MAX_VALUE - bytes)
+                }
+            }
+            folder.uri to FolderStats(count, modified, bytes)
+        }
+
     data class Result(val entries:List<QueueMedia>,val nextOffset:Int?,val modified:Map<String,Long> = emptyMap())
     private fun updateNameOrder() {
         while(true) {

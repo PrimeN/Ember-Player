@@ -61,7 +61,7 @@ internal fun playerLibraryColumns(width:Float,television:Boolean)=when {
 
 @Composable
 internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query:String,searching:Boolean,grid:Boolean,filter:PlayerLibraryFilter,sort:PlayerLibrarySort,play:(QueueMedia)->Unit,
-    background:BackgroundNowPlaying?,casting:CastingState?,notice:String?,folders:(String?)->Unit,catalogRevision:Int=0,library:PlayerLibraryRepository=activity.library,phone:Boolean=false,addFiles:(()->Unit)?=null,shortcuts:((PlayerLibraryDestination)->Unit)?=null,bottomPadding:Dp=0.dp) {
+    background:BackgroundNowPlaying?,casting:CastingState?,notice:String?,folders:(String?)->Unit,catalogRevision:Int=0,library:PlayerLibraryRepository=activity.library,phone:Boolean=false,addFiles:(()->Unit)?=null,shortcuts:((PlayerLibraryDestination)->Unit)?=null,bottomPadding:Dp=0.dp,flatFiles:Boolean=false) {
     val uiResources=androidx.compose.ui.platform.LocalResources.current
 
     var snapshot by remember(query) {mutableStateOf(library.peek(query) ?: PlayerLibrarySnapshot(emptyList()))}
@@ -96,7 +96,7 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
     val visible=page.entries.filterNot {PrivateMedia.hidden(it.media.uri)}
     val filtered=visible
     val emptyLibrary=snapshot.entries.isEmpty()&&query.isBlank()
-    val home=grid&&!searching&&filter==PlayerLibraryFilter.ALL&&query.isBlank()&&expanded==null&&offsets.size==1
+    val home=!flatFiles&&!searching&&filter==PlayerLibraryFilter.ALL&&query.isBlank()&&expanded==null&&offsets.size==1
     val continuing=remember(snapshot){snapshot.continuing}.filterNot {PrivateMedia.hidden(it.media.uri)}
     val unwatched=visible.filterNot {it.watched}
     val television=LocalPlayerTelevision.current
@@ -144,10 +144,17 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
                     } else LibraryShelf(uiResources.getString(R.string.ui_continue_watching),continuing,resumeWidth,gap,false,version,savedKeys,play){expanded=PlayerLibraryFilter.CONTINUING.id}
                 }
                 if (shortcuts != null && (!phone || !emptyLibrary)) item { LibraryShortcuts(shortcuts) }
-                if(visible.isNotEmpty())item {
-                    LibraryShelf(if(sort==PlayerLibrarySort.MODIFIED&&visible.any {it.modified>0})uiResources.getString(R.string.ui_recently_modified) else uiResources.getString(R.string.ui_your_videos),visible,cardWidth,gap,true,version,savedKeys,play){expanded=PlayerLibraryFilter.ALL.id}
+                if (visible.isNotEmpty()) {
+                    val heading = if(sort==PlayerLibrarySort.MODIFIED&&visible.any {it.modified>0})
+                        uiResources.getString(R.string.ui_recently_modified) else uiResources.getString(R.string.ui_your_videos)
+                    if (grid) item {
+                        LibraryShelf(heading,visible,cardWidth,gap,true,version,savedKeys,play) { expanded=PlayerLibraryFilter.ALL.id }
+                    } else {
+                        item { ShelfHeading(heading) { expanded=PlayerLibraryFilter.ALL.id } }
+                        items(visible, key = { it.key }) { LibraryMediaListRow(it, play) }
+                    }
                 }
-                if(savedFolders.isNotEmpty()&&!television)item {
+                if(grid&&savedFolders.isNotEmpty()&&!television)item {
                     ShelfHeading(uiResources.getString(R.string.ui_your_folders)){folders(null)}
                     LazyRow(horizontalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(3.dp)) {
                         items(savedFolders,key={it.uri}) {folder->
@@ -156,19 +163,16 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
                         }
                     }
                 }
-                if(unwatched.isNotEmpty())item {LibraryShelf(uiResources.getString(R.string.ui_unwatched),unwatched,cardWidth,gap,true,version,savedKeys,play){expanded=PlayerLibraryFilter.UNWATCHED.id}}
+                if(grid&&unwatched.isNotEmpty())item {LibraryShelf(uiResources.getString(R.string.ui_unwatched),unwatched,cardWidth,gap,true,version,savedKeys,play){expanded=PlayerLibraryFilter.UNWATCHED.id}}
             } else {
+                if (shortcuts != null && !searching && query.isBlank() && expanded == null) item { LibraryShortcuts(shortcuts) }
                 item {Text(if(searching||query.isNotBlank())uiResources.getString(R.string.ui_search_results) else uiResources.getString(actualFilter.label),style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics {heading()})}
                 if(grid)items(filtered.chunked(columns),key={row->row.joinToString {it.media.key}}) {row->
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap)) {
                         row.forEach {entry->PlayerMediaCard(entry,Modifier.weight(1f),version,portrait=true,saved=entry.key in savedKeys){play(entry.media)}}
                         repeat(columns-row.size){Spacer(Modifier.weight(1f))}
                     }
-                } else items(filtered,key={it.media.key}) {entry->Row(verticalAlignment=Alignment.CenterVertically) {
-                    PlayerNavigationRow(entry.media.title,
-                        if(entry.duration>0)"${playerMediaTime(entry.position)} / ${playerMediaTime(entry.duration)}" else "",Icons.Outlined.Movie,Modifier.weight(1f)){play(entry.media)}
-                    LibraryPlaylistAction(entry.media)
-                }}
+                } else items(filtered,key={it.media.key}) { LibraryMediaListRow(it, play) }
             }
             if(filtered.isEmpty()&&!busy)item {
                 if ((phone || tablet || television) && emptyLibrary && !searching && !page.indexUnavailable && error == null) {
@@ -187,6 +191,16 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
             notice?.let {item {PlayerErrorText(it)}}
             error?.let {item {PlayerErrorText(it)}}
         }
+    }
+}
+
+@Composable
+private fun LibraryMediaListRow(entry: PlayerLibraryMedia, play: (QueueMedia) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        PlayerNavigationRow(entry.media.title,
+            if (entry.duration > 0) "${playerMediaTime(entry.position)} / ${playerMediaTime(entry.duration)}" else "",
+            Icons.Outlined.Movie, Modifier.weight(1f)) { play(entry.media) }
+        LibraryPlaylistAction(entry.media)
     }
 }
 

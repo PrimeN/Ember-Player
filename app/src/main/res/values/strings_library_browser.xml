@@ -1,0 +1,24 @@
+<resources>
+    <string name="player_device_access_title">Access device media</string>
+    <string name="player_device_access_detail">Allow Ember Player to find videos and audio on this device and connected storage. You can also choose individual files and folders.</string>
+    <string name="player_device_access_allow">Allow media access</string>
+    <string name="player_device_access_later">Not now</string>
+    <string name="player_library_view_sort">View and sort</string>
+    <string name="player_library_view_mode">View mode</string>
+    <string name="player_library_layout">Layout</string>
+    <string name="player_library_sort">Sort by</string>
+    <string name="player_library_files_mode">All files</string>
+    <string name="player_library_sort_played">Last played</string>
+    <string name="player_library_sort_status">Watch status</string>
+    <string name="player_library_sort_length">Duration</string>
+    <string name="player_network_empty">No saved servers</string>
+    <string name="player_network_add">Add server</string>
+    <string name="player_network_empty_detail">Add a server to browse media on your network.</string>
+    <string name="player_folder_storage_tools">Storage tools</string>
+    <string name="player_folders_empty">No saved folders</string>
+    <string name="player_folders_empty_detail">Add a device folder to browse its media here.</string>
+    <plurals name="player_folder_indexed_files">
+        <item quantity="one">%d indexed file</item>
+        <item quantity="other">%d indexed files</item>
+    </plurals>
+</resources>

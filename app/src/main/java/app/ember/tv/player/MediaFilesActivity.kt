@@ -2,6 +2,8 @@ package app.ember.tv.player
 
 import app.ember.tv.R
 
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -10,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import app.ember.tv.data.Prefs
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
@@ -54,10 +57,26 @@ class MediaFilesActivity:ComponentActivity() {
             app.ember.player.PlayerTheme(prefs) {
                 val privacy by app.ember.player.PrivateMedia.state.collectAsState()
                 SideEffect {if(app.ember.player.PrivateMedia.enabled)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)}
+                var explainAccess by rememberSaveable {
+                    mutableStateOf(intent.action == Intent.ACTION_MAIN && !prefs.deviceAccessExplained && !UsbMedia.permitted(this))
+                }
+                val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                    refresh++
+                }
+                fun dismissAccess() {
+                    prefs.deviceAccessExplained = true
+                    explainAccess = false
+                }
                 val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->openFiles(uris)}
                 app.ember.player.PlayerLibraryScreen(this,refresh+privacy.hashCode(),preparing) {
                     if(!preparing)runCatching {picker.launch(arrayOf("video/*","audio/*","application/octet-stream"))}
                         .onFailure {Toast.makeText(this,resources.getString(R.string.ui_no_file_picker_is_installed_on_this_device),Toast.LENGTH_LONG).show()}
+                }
+                if (explainAccess && !app.ember.player.PrivateMedia.enabled) {
+                    app.ember.player.DeviceMediaAccessDialog(::dismissAccess) {
+                        dismissAccess()
+                        runCatching { permission.launch(UsbMedia.permissions(Build.VERSION.SDK_INT)) }
+                    }
                 }
             }
         }

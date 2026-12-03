@@ -6,26 +6,22 @@ On phones and tablets, the floating navigation dock contains **Home**, **Files**
 **Settings** and **Search**. Use **Open file** in the header to pick media, or
 choose a destination from the selector in **Files**.
 
-TV puts **Browse library**, **Search** and **More options** in the header. Browse
-library opens Home, Folders, Network, Playlists, Downloads and Private media.
-Open files and Settings from More options. Focus is visible when navigating with
-a remote or controller.
+On TV, use **Search** and **View and sort** in the Home and Folders headers.
+**More options → Browse library** opens Home, Folders, Network, Playlists,
+Downloads and Private media. **More options** also opens files and Settings.
+In Folders, **Storage tools** opens mounted drives and the saved-folder index.
 
 Home groups your media into Continue watching, a video shelf, saved-folder
 shortcuts and Unwatched. Selecting a folder shortcut opens that folder in Files.
 The arrow beside a shelf opens its full view. Use Back to return to the shelves.
 Card density adjusts to the available width and system text size.
 
-Open **More options → Show media** to filter by All media, Continue watching,
-Unwatched or Watched. A saved position at
-95% of the known duration counts as watched. A file without a known duration is
-not assumed to be finished. Continue watching opens the saved media item with its
-existing resume behavior.
-
-Use **More options → Sort media** to choose **Date modified** or **Name A–Z**.
-Modification dates come from the saved folder index. Choose **List view** or
-**Grid view** from the same menu. Filter, sort and layout choices are saved and
-included in encrypted settings backups.
+Use **View and sort** to switch between Home, All files and Folders, pick a
+list or grid, and set the sorting order. The same dialog filters the media
+catalog by All media, Continue watching, Unwatched, or Watched. A saved
+position at 95% of the known duration counts as watched. Date modified comes
+from the saved folder index. Last played, watch status, and duration come
+from saved playback data.
 
 Library results are filtered and sorted before pagination, with duplicate items
 removed. Search matches filenames across saved
