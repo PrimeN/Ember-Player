@@ -9,9 +9,9 @@ on:
       include_bundle:
         required: true
         type: boolean
-      test_build:
-        type: number
-        default: 0
+      beta_build:
+        type: boolean
+        default: false
       artifact_name:
         required: true
         type: string
@@ -61,7 +61,7 @@ jobs:
       - name: Build the signed packages
         env:
           INCLUDE_BUNDLE: ${{ inputs.include_bundle }}
-          TEST_BUILD: ${{ inputs.test_build }}
+          TEST_BUILD: ${{ inputs.beta_build && github.run_number || '0' }}
           EMBER_KEYSTORE_PASSWORD: ${{ secrets.EMBER_KEYSTORE_PASSWORD }}
           EMBER_KEY_ALIAS: ${{ secrets.EMBER_KEY_ALIAS }}
           EMBER_KEY_PASSWORD: ${{ secrets.EMBER_KEY_PASSWORD }}
@@ -79,7 +79,7 @@ jobs:
         id: prepare
         env:
           INCLUDE_BUNDLE: ${{ inputs.include_bundle }}
-          TEST_BUILD: ${{ inputs.test_build }}
+          TEST_BUILD: ${{ inputs.beta_build && github.run_number || '0' }}
         run: |
           flags=(--require-signed)
           if [ "$INCLUDE_BUNDLE" != true ]; then flags+=(--apk-only); fi
@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Upload OTA test build
-        if: inputs.test_build != 0
+        if: inputs.beta_build
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ember-player-test-${{ steps.prepare.outputs.version }}-${{ steps.prepare.outputs.version_code }}
