@@ -1,6 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application>
+    <!-- Media3 handles controller voice searches through MediaLibrarySession callbacks. -->
+    <application tools:ignore="MissingIntentFilterForMediaSearch">
         <provider
             android:name="app.ember.player.PlayerUpdateFileProvider"
             android:authorities="${applicationId}.updates"
