@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -121,6 +122,8 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
         (actualFilter == PlayerLibraryFilter.ALL && offset == 0 && verified != null && visible.isEmpty()))
     val continuing = verified?.continuing.orEmpty().filterNot { PrivateMedia.hidden(it.media.uri) }
     val loading = busy || verified == null || (visible.isEmpty() && verified?.snapshot !== snapshot)
+    // Keep an empty loading list from resetting the restored library scroll position.
+    val activeListState = if (loading && visible.isEmpty()) rememberLazyListState() else listState
     val artworkVersion = version + scan.revision
     val unwatched=visible.filterNot {it.watched}
     val television=LocalPlayerTelevision.current
@@ -128,10 +131,6 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
     val density = LocalDensity.current
     val fontScale = density.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-        if (loading && visible.isEmpty()) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().testTag("library-loading"), color = MaterialTheme.colorScheme.primary)
-            return@BoxWithConstraints
-        }
         val columns=playerLibraryColumns(maxWidth.value/fontScale,television)
         val gap = if (television) TvPosterGap else 12.dp
         val cardWidth = if (television) {
@@ -145,7 +144,7 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
             maxWidth >= 600.dp -> ((maxWidth - gap * 4) / 5).coerceAtLeast(160.dp)
             else -> 248.dp
         }
-        LazyColumn(Modifier.fillMaxSize().testTag("library-media"),state=listState,contentPadding=PaddingValues(top=8.dp,bottom=20.dp+bottomPadding),verticalArrangement=Arrangement.spacedBy(if (television) 12.dp else 20.dp)) {
+        LazyColumn(Modifier.fillMaxSize().testTag("library-media"),state=activeListState,contentPadding=PaddingValues(top=8.dp,bottom=20.dp+bottomPadding),verticalArrangement=Arrangement.spacedBy(if (television) 12.dp else 20.dp)) {
             background?.let {playing->item {PlayerAction(uiResources.getString(R.string.ui_label_value ,if(playing.playing)uiResources.getString(R.string.ui_playing) else uiResources.getString(R.string.ui_paused),playing.title),Icons.Outlined.Headphones,Modifier.fillMaxWidth()) {
                 activity.startActivity(Intent(activity,ResumeBackgroundAudioActivity::class.java).putExtra(BackgroundAudioService.EXTRA_ID,playing.id))
             }}}
@@ -171,7 +170,7 @@ internal fun RowScope.PlayerVideos(activity:MediaFilesActivity,version:Int,query
                         }
                     } else LibraryShelf(uiResources.getString(R.string.ui_continue_watching),continuing,resumeWidth,gap,false,artworkVersion,savedKeys,play){expanded=PlayerLibraryFilter.CONTINUING.id}
                 }
-                if (shortcuts != null && (!phone || !emptyLibrary)) item { LibraryShortcuts(shortcuts) }
+                if (shortcuts != null && (!phone || !emptyLibrary)) item(key = "library-shortcuts") { LibraryShortcuts(shortcuts) }
                 if (visible.isNotEmpty()) {
                     val heading = if(sort==PlayerLibrarySort.MODIFIED&&visible.any {it.modified>0})
                         uiResources.getString(R.string.ui_recently_modified) else uiResources.getString(R.string.ui_your_videos)

@@ -70,7 +70,8 @@ class PlayerHomeUiTest {
     @Test @Config(qualifiers="w960dp-h540dp-land-television-mdpi")
     fun televisionHomeShortcutsKeepRemoteNavigationAvailable() {
         compose.onNodeWithText("Home").assertIsDisplayed()
-        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val root = compose.onNode(isRoot() and hasAnyDescendant(hasContentDescription("More options")))
+            .fetchSemanticsNode().boundsInRoot
         val moreBounds = compose.onNodeWithContentDescription("More options").fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue("Toolbar top margin", moreBounds.top - root.top >= 24f)
         org.junit.Assert.assertTrue("Toolbar right margin", root.right - moreBounds.right >= 48f)

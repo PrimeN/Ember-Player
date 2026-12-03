@@ -14,6 +14,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import app.ember.tv.data.Prefs
 import app.ember.tv.player.*
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -120,6 +122,40 @@ class PlayerLibraryReturnUiTest {
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Available clip").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Continue watching", ignoreCase = true).assertExists()
             compose.onAllNodesWithText("Deleted clip").assertCountEquals(0)
+        }
+    }
+
+    @Test fun tabletShortcutsStayUsableWhileTheLibraryLoads() {
+        val app = RuntimeEnvironment.getApplication()
+        PlayerUiStoreFixture(app).use {
+            val activity = Robolectric.buildActivity(MediaFilesActivity::class.java).get()
+            val finishLoad = CountDownLatch(1)
+            val repository = PlayerLibraryRepository(
+                { 0 }, { _, _ ->
+                    check(finishLoad.await(15, TimeUnit.SECONDS))
+                    PlayerLibraryCatalog(emptyList())
+                }, { emptyList() }, { emptyMap() }, { emptyList() },
+            )
+            var destination: PlayerLibraryDestination? = null
+            try {
+                compose.setContent {
+                    PlayerTheme(Prefs(LocalContext.current)) {
+                        Row {
+                            PlayerVideos(activity, 0, "", false, false, PlayerLibraryFilter.ALL,
+                                PlayerLibrarySort.NAME, {}, null, null, null, {},
+                                library = repository, shortcuts = { destination = it })
+                        }
+                    }
+                }
+                compose.onNodeWithTag("library-loading").assertIsDisplayed()
+                compose.onNodeWithText("Library shortcuts").assertIsDisplayed()
+                compose.onNodeWithText("Network").performClick()
+                compose.runOnIdle { assertEquals(PlayerLibraryDestination.NETWORK, destination) }
+            } finally {
+                finishLoad.countDown()
+            }
+            waitForPage()
+            compose.onNodeWithText("Library shortcuts").assertIsDisplayed()
         }
     }
 
