@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.0.2]
+
+- Add **Beta / test builds** under **Settings → About → Updates** in GitHub APKs. Enable it to check for signed beta builds from GitHub Actions. Stable updates are selected by default.
+- Verify the test archive checksum and the APK’s version and signing certificate before installation. Turning the toggle off checks for the next installable stable release.
+- Give beta builds increasing Android version codes so they can update in place. Ember Player 1.0.2 can also upgrade the 1.0.2 test builds.
+
+[Update guide](docs/features.md#app-updates)
+
 ## [1.0.1]
 
 ### Library and updates

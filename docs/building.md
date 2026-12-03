@@ -62,12 +62,12 @@ support building both in one invocation.
 
 With the signing variables above, this prepares four verified packages in `dist/`:
 
-- `ember-player-1.0.1.apk`: universal ARM64 and ARM32 APK.
-- `ember-player-1.0.1-arm64-v8a.apk`: ARM64 only.
-- `ember-player-1.0.1-armeabi-v7a.apk`: ARM32 only.
-- `ember-player-1.0.1.aab`: Android App Bundle for Google Play.
+- `ember-player-1.0.2.apk`: universal ARM64 and ARM32 APK.
+- `ember-player-1.0.2-arm64-v8a.apk`: ARM64 only.
+- `ember-player-1.0.2-armeabi-v7a.apk`: ARM32 only.
+- `ember-player-1.0.2.aab`: Android App Bundle for Google Play.
 
-All share version code 1000 and the release signing identity. ABI APKs are for
+All share version code `100200000` and the release signing identity. ABI APKs are for
 GitHub downloads; Google Play receives the bundle and delivers the appropriate
 architecture itself. Without `-PsplitApks=true`, APK builds remain universal.
 Build the Play bundle in a separate Gradle invocation without `-PgithubUpdater=true`.
@@ -81,16 +81,17 @@ for the Console declarations and privacy-policy link.
 
 The [Android workflow](../.github/workflows/android.yml) runs functional tests,
 optimized APK and app-bundle compilation, lint and native dependency/alignment checks on
-pushes and pull requests. Successful Android builds provide an installable debug
-APK for three days. Pushes and manual runs also provide unsigned universal and
-per-architecture APKs plus an app bundle for seven days. Validation jobs have no
-signing-secret references. All workflow actions use full commit SHAs.
+pushes and pull requests. Successful pull request builds provide an installable
+debug APK for three days. Pushes and manual runs on `main`, `beta` and `alpha`
+provide signed APKs as described below. Validation jobs have no signing-secret
+references. All workflow actions use full commit SHAs.
 
 Configure the GitHub Environment **release-signing** before publishing:
 
-1. Require reviewer approval, and disable bypassing protection rules where available.
-2. Allow deployments only from `main` and version tags matching `v*`. The workflow
-   also verifies that the tagged commit belongs to `main` and passed its checks.
+1. If reviewer approval is enabled, approve signing deployments for builds you intend to distribute.
+2. If deployment refs are restricted, allow `main`, `beta` and `alpha` for signed
+   Actions builds, and version tags matching `v*` for tag-triggered publication.
+   The release workflow verifies that the release commit belongs to `main` and passed its checks.
 3. Use secrets `EMBER_KEYSTORE_BASE64` (the original PKCS12 file, Base64
    encoded), `EMBER_KEYSTORE_PASSWORD`, `EMBER_KEY_ALIAS` and `EMBER_KEY_PASSWORD`.
    Existing repository secrets with these names are supported. To restrict access
@@ -110,11 +111,11 @@ Ordinary pushes do not publish releases. To publish a requested version:
 1. Set `versionName` and a larger `versionCode`, and add a matching section to
    `CHANGELOG.md`.
 2. Merge to `main` and wait for its **Android player** workflow to pass.
-3. Push a tag matching the version, such as `v1.0.1`, or run **Publish requested
+3. Push a tag matching the version, such as `v1.0.2`, or run **Publish requested
    player release** manually with that tag name.
-4. Review and approve the **release-signing** Environment deployment.
+4. Approve the **release-signing** Environment deployment if required.
 
-After approval, the signing job builds the exact validated main commit and
+The signing job builds the exact validated main commit and
 verifies its signing identity. Publication consumes that job's signed artifact
 from the same workflow run, verifies its source commit, version and checksum,
 and publishes the universal and per-architecture APKs plus the app bundle with

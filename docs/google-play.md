@@ -6,8 +6,8 @@ Publishing requires the account owner to complete the following in the Console.
 
 ## App bundle and signing
 
-Upload `ember-player-1.0.1.aab` from the approved release build. The application ID
-is `app.ember.player`, version name is 1.0.1 and version code is 1001. Confirm
+Upload `ember-player-1.0.2.aab` from the approved release build. The application ID
+is `app.ember.player`, version name is 1.0.2 and version code is `100200000`. Confirm
 that Play App Signing and its upload certificate match the intended existing
 signing identity before enrolling. Do not replace the key used by installed APKs.
 Use an internal testing track to verify installation and updates first.
