@@ -38,7 +38,8 @@ internal class AssOverlay(script: String, output: TextOutput, private val onFail
     private var front: Bitmap? = null
     private var back: Bitmap? = null
     private var showing = false
-    @Volatile private var awaitingPresentation = false
+    private var awaitingPresentation = false
+    private var pendingFrame: Pair<Long, Size>? = null
 
     init {
         NativePlayerFiles.requirePrepared()
@@ -62,7 +63,11 @@ internal class AssOverlay(script: String, output: TextOutput, private val onFail
     }
 
     private fun render(timeUs: Long, size: Size) {
-        if (closed || awaitingPresentation) return
+        if (closed) return
+        if (awaitingPresentation) {
+            pendingFrame = timeUs to size
+            return
+        }
         val r = render ?: return
         useRenderer {
             val scale = minOf(1f, 1080f / size.height)
@@ -101,7 +106,12 @@ internal class AssOverlay(script: String, output: TextOutput, private val onFail
                 } finally {
                     // SubtitleEngine uses a software layer, so the previous cue's pixels
                     // are no longer read once the main thread replaces it.
-                    awaitingPresentation = false
+                    worker.post {
+                        val next = pendingFrame
+                        pendingFrame = null
+                        awaitingPresentation = false
+                        if (next != null) render(next.first, next.second)
+                    }
                 }
             }
         }

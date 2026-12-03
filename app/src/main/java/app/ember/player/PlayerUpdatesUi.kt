@@ -182,9 +182,10 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
     val install by PlayerUpdateInstaller.state.collectAsState()
     val confirmation = install as? PlayerUpdateInstaller.State.Confirm
     var launchedConfirmation by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(-1) }
+    var confirmationUnavailable by remember(confirmation?.sessionId) { mutableStateOf(false) }
     fun openConfirmation() {
         val intent = confirmation?.intent ?: return
-        runCatching { context.startActivity(intent) }
+        confirmationUnavailable = runCatching { context.startActivity(intent) }.isFailure
     }
     LaunchedEffect(confirmation?.sessionId) {
         if (confirmation != null && confirmation.sessionId != launchedConfirmation) {
@@ -210,7 +211,8 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
                 LinearProgressIndicator(progress = { session.progress }, modifier = Modifier.fillMaxWidth())
             }
             is PlayerUpdateInstaller.State.Confirm -> {
-                Text(stringResource(R.string.player_update_confirm_install), color = Mute)
+                val prompt = if (confirmationUnavailable) R.string.player_update_installer_unavailable else R.string.player_update_confirm_install
+                Text(stringResource(prompt), color = Mute)
                 PlayerAction(stringResource(R.string.player_update_open_installer), onClick = ::openConfirmation)
             }
             is PlayerUpdateInstaller.State.Finished -> Text(stringResource(when {

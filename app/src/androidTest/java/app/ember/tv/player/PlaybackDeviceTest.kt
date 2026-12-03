@@ -63,7 +63,7 @@ class PlaybackDeviceTest {
         val drew = CountDownLatch(1)
         val cleared = CountDownLatch(1)
         val redrew = CountDownLatch(1)
-        val renderer = AssOverlay(context, script, object : TextOutput {
+        val renderer = AssOverlay(script, object : TextOutput {
             override fun onCues(cueGroup: CueGroup) {
                 val visible = cueGroup.cues.any { it.bitmap != null }
                 when {
