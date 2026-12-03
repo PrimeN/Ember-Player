@@ -17,7 +17,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -56,7 +55,7 @@ internal val LocalTvSettingsTitle = compositionLocalOf<String?> { null }
 private const val SearchPage = "search"
 
 @Composable
-internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -> Unit) {
+internal fun PlayerTvSettings(close: () -> Unit, advanced: Boolean, toggleAdvanced: () -> Unit, content: @Composable (String) -> Unit) {
     val resources = LocalResources.current
     val keyboard = LocalSoftwareKeyboardController.current
     var category by rememberSaveable { mutableStateOf(playerSettingsCategories.first().id) }
@@ -74,10 +73,8 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
     val current = playerSettingsCategories.firstOrNull { it.id == category }
     val sections = PlayerSettingsIndex.sections.filter { it.category == category }
     val selected = sections.firstOrNull { it.id == page }
-    val title = resources.getString(selected?.title ?: if (page == AdvancedSettingsPage) R.string.player_settings_advanced
-        else current?.label ?: R.string.ui_search_settings)
-    val summary = resources.getString(selected?.summary ?: if (page == AdvancedSettingsPage) R.string.player_settings_advanced_summary
-        else current?.description ?: R.string.player_settings_search_summary)
+    val title = resources.getString(selected?.title ?: current?.label ?: R.string.ui_search_settings)
+    val summary = resources.getString(selected?.summary ?: current?.description ?: R.string.player_settings_search_summary)
     val backFocus = remember { FocusRequester() }
 
     fun select(id: String) {
@@ -93,7 +90,7 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
             enterPane = true
         } else if (page != null) {
             returnTopic = page
-            page = if (selected?.advanced == true) AdvancedSettingsPage else null
+            page = null
             enterPane = true
         } else if (paneHasFocus) rail.getValue(category).requestFocus()
         else close()
@@ -145,9 +142,6 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
                     key(category, page) {
                         val list = rememberLazyListState()
                         val focusAnchor = remember { FocusRequester() }
-                        val topics = sections.filter { it.advanced == (page == AdvancedSettingsPage) }
-                        val showAdvanced = page == null && sections.any { it.advanced }
-                        val firstTopic = returnTopic ?: topics.firstOrNull()?.id ?: AdvancedSettingsPage
                         LazyColumn(
                             Modifier.weight(1f).fillMaxWidth().testTag("settingsContent")
                                 .focusRequester(pane).onFocusChanged { paneHasFocus = it.hasFocus }.focusGroup()
@@ -180,22 +174,13 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
                                 }
                                 selected != null -> item(selected.id) {
                                     Box(Modifier.fillMaxWidth().focusRequester(focusAnchor)) {
-                                        CompositionLocalProvider(LocalTvSettingsTitle provides title) { content(selected.id) }
+                                        PlayerSettingsSection(selected, title, content)
                                     }
                                 }
-                                else -> {
-                                    items(topics, key = { it.id }) { topic ->
-                                        val row = if (firstTopic == topic.id) Modifier.focusRequester(focusAnchor) else Modifier
-                                        TvSettingsResult(resources.getString(topic.title), resources.getString(topic.summary), topic.icon, row) {
-                                            open(topic.id)
-                                        }
-                                    }
-                                    if (showAdvanced) item(AdvancedSettingsPage) {
-                                        val row = if (firstTopic == AdvancedSettingsPage) Modifier.focusRequester(focusAnchor) else Modifier
-                                        TvSettingsResult(resources.getString(R.string.player_settings_advanced),
-                                            resources.getString(R.string.player_settings_advanced_summary), Icons.Outlined.Tune, row) {
-                                            open(AdvancedSettingsPage)
-                                        }
+                                else -> categorySettings(sections, advanced, toggleAdvanced, content) { topic ->
+                                    val modifier = if (returnTopic == topic.id) Modifier.focusRequester(focusAnchor) else Modifier
+                                    TvSettingsResult(resources.getString(topic.title), resources.getString(topic.summary), topic.icon, modifier) {
+                                        open(topic.id)
                                     }
                                 }
                             }
@@ -203,8 +188,7 @@ internal fun PlayerTvSettings(close: () -> Unit, content: @Composable (String) -
                         LaunchedEffect(category, page, enterPane) {
                             if (enterPane) {
                                 if (returnTopic != null && selected == null) {
-                                    val index = if (firstTopic == AdvancedSettingsPage && showAdvanced) topics.size
-                                        else topics.indexOfFirst { it.id == firstTopic }.coerceAtLeast(0)
+                                    val index = sections.filterNot { it.advanced }.indexOfFirst { it.id == returnTopic }.coerceAtLeast(0)
                                     list.scrollToItem(index)
                                 }
                                 withFrameNanos {}

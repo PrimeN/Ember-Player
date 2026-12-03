@@ -19,7 +19,9 @@ internal data class PlayerSettingSection(
     }
 }
 
-internal const val AdvancedSettingsPage = "advanced"
+internal const val AdvancedSettingsKey = "advanced"
+
+internal val PlayerSettingSection.opensPage get() = id == "legal" || id == "updates"
 
 internal object PlayerSettingsIndex {
     val sections = listOf(
@@ -42,7 +44,7 @@ internal object PlayerSettingsIndex {
         PlayerSettingSection("decoding", "picture", R.string.ui_video_decoding, R.string.player_settings_decoding_summary, Icons.Outlined.Memory, advanced = true),
         PlayerSettingSection("audio", "audio", R.string.player_settings_listening_title, R.string.player_settings_listening_summary, Icons.Outlined.Headphones),
         PlayerSettingSection("audio_output", "audio", R.string.player_settings_audio_output_title, R.string.player_settings_audio_output_summary, Icons.Outlined.Speaker),
-        PlayerSettingSection("audio_sync", "audio", R.string.player_settings_audio_sync_title, R.string.player_settings_audio_sync_summary, Icons.Outlined.Sync, advanced = true),
+        PlayerSettingSection("audio_sync", "audio", R.string.player_settings_audio_sync_title, R.string.player_settings_audio_sync_summary, Icons.Outlined.Sync),
         PlayerSettingSection("audio_effects", "audio", R.string.player_settings_audio_effects_title, R.string.player_settings_audio_effects_summary, Icons.Outlined.Equalizer, advanced = true),
         PlayerSettingSection("audio_decoding", "audio", R.string.ui_audio_decoding, R.string.player_settings_audio_decoding_summary, Icons.Outlined.Memory, advanced = true),
         PlayerSettingSection("subtitles", "subtitles", R.string.player_settings_subtitle_defaults_title, R.string.player_settings_subtitle_defaults_summary, Icons.Outlined.Subtitles,
@@ -56,7 +58,7 @@ internal object PlayerSettingsIndex {
             advanced = true, keywords = R.string.ui_connect_connection_timeout_read_forward_rewind_memory_custom_buffering),
         PlayerSettingSection("appearance", "appearance", R.string.player_settings_theme_title, R.string.player_settings_theme_summary, Icons.Outlined.Palette,
             keywords = R.string.ui_appearance_performance_colors_colours_display_mode_ember_charcoal_android),
-        PlayerSettingSection("performance", "appearance", R.string.ui_performance, R.string.player_settings_performance_summary, Icons.Outlined.Speed, advanced = true),
+        PlayerSettingSection("performance", "appearance", R.string.ui_performance, R.string.player_settings_performance_summary, Icons.Outlined.Speed),
         PlayerSettingSection("privacy", "privacy", PlayerUiLabels.PRIVATE_MEDIA, R.string.player_settings_privacy_summary, Icons.Outlined.Lock,
             keywords = R.string.ui_privacy_pin_create_change_remove_protection_private_media_hidden),
         PlayerSettingSection("backups", "privacy", R.string.ui_backups, R.string.player_settings_backups_summary, Icons.Outlined.Backup,

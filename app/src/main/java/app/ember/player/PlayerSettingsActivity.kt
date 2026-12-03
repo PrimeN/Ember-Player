@@ -8,13 +8,15 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -54,7 +56,7 @@ private fun PlayerSettingsActivity.SettingsContent(id:String,prefs:Prefs,config:
 
     when(id) {
         "playback"->PlayerSection(uiResources.getString(R.string.player_settings_controls_title)) {
-            PlayerChoice(uiResources.getString(R.string.ui_controls),PlayerInterfaces.options,PlayerInterfaces.resolve(config,"modern")){v->update {it.copy(playerInterface=v)}}
+            PlayerLayoutChoices(PlayerInterfaces.resolve(config, "modern")) { value -> update { it.copy(playerInterface = value) } }
             PlayerChoice(uiResources.getString(R.string.ui_playback_engine),listOf("auto" to uiResources.getString(R.string.ui_automatic),"standard" to uiResources.getString(R.string.ui_standard),"compatibility" to uiResources.getString(R.string.ui_compatibility)),config.engine){v->update {it.copy(engine=v)}}
             Text(uiResources.getString(R.string.ui_playback_core_note),color=Mute,style=androidx.tv.material3.MaterialTheme.typography.bodySmall)
             PlayerChoice(uiResources.getString(R.string.ui_resume),listOf("ask" to uiResources.getString(R.string.ui_ask),"resume" to uiResources.getString(R.string.ui_resume_automatically),"start" to uiResources.getString(R.string.ui_start_over)),config.resume){v->update {it.copy(resume=v)}}
@@ -285,15 +287,15 @@ internal fun PlayerChoice(label:String,options:List<Pair<String,String>>,value:S
     var open by remember {mutableStateOf(false)}
     val selected = options.firstOrNull { it.first == value }?.second ?: value
     if (LocalTvSettingsTitle.current != null) {
-        Focusable({ open = true }, Modifier.fillMaxWidth(), radius = TvTokens.Shape.Large,
+        Focusable({ open = true }, Modifier.fillMaxWidth().semantics { stateDescription = selected }, radius = TvTokens.Shape.Control,
             container = Wash, focusedContainer = PillColor, focusedContent = OnPillColor,
             outline = false, focusedScale = TvTokens.Focus.None) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+            Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(label, Modifier.weight(.6f), fontSize = TvTokens.Type.Label.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(selected, Modifier.weight(.4f), fontSize = TvTokens.Type.Compact.sp, textAlign = TextAlign.End,
+                Text(label, Modifier.weight(1f), fontSize = TvTokens.Type.Label.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(selected, Modifier.widthIn(max = 240.dp), fontSize = TvTokens.Type.Compact.sp, textAlign = TextAlign.End,
                     color = LocalContentColor.current.copy(alpha = .8f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp))
             }
         }
     } else {

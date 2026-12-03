@@ -1,6 +1,7 @@
 <resources>
-    <string name="player_settings_advanced">Advanced functions</string>
-    <string name="player_settings_advanced_summary">Tuning and compatibility options</string>
+    <string name="player_settings_advanced">Advanced settings</string>
+    <string name="player_settings_every_option">Showing everyday and technical options</string>
+    <string name="player_settings_everyday_options">Showing everyday options</string>
     <string name="player_settings_controls_title">Player controls</string>
     <string name="player_settings_controls_summary">Playback layout, core, resume and seeking</string>
     <string name="player_settings_behavior_title">Playback behavior</string>

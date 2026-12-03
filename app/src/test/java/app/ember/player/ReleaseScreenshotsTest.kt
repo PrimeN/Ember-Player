@@ -78,12 +78,13 @@ class ReleaseSettingsScreenshotsTest {
         compose.onNodeWithTag("settingsCategories").assertIsDisplayed()
         compose.onNodeWithText("Player controls").assertIsDisplayed()
         compose.onRoot().saveScreenshot("settings-tv")
-        compose.onNodeWithText("Player controls").performSemanticsAction(SemanticsActions.OnClick) { it() }
         compose.onNodeWithText("Playback core").assertIsDisplayed()
+        compose.onNodeWithText("Ember").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         compose.onRoot().saveScreenshot("settings-tv-playback")
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText("Advanced functions").performSemanticsAction(SemanticsActions.OnClick) { it() }
-        compose.onNodeWithText("Playback tuning").assertIsDisplayed()
+        val advanced = hasText("Advanced settings") and hasClickAction()
+        compose.onNode(advanced).performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.onNode(advanced).assertIsOn()
+        compose.onNodeWithTag("settingsContent").performScrollToNode(hasText("Seek thumbnails") and hasClickAction())
         compose.onRoot().saveScreenshot("settings-tv-advanced")
         val rail = hasAnyAncestor(hasTestTag("settingsCategories"))
         compose.onNode(hasText("About") and rail).performSemanticsAction(SemanticsActions.OnClick) { it() }

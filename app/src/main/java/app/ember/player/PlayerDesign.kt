@@ -3,6 +3,7 @@ package app.ember.player
 import app.ember.tv.R
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,10 +105,10 @@ internal fun PlayerHeading(title:String,modifier:Modifier=Modifier,back:(()->Uni
 @Composable
 internal fun PlayerSection(title:String,modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit) {
     val tvTitle = LocalTvSettingsTitle.current
+    val icon = LocalSettingsSection.current?.icon
     if (tvTitle != null) {
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (title != tvTitle) Text(title, fontSize = TvTokens.Type.Label.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.semantics { heading() })
+            if (title != tvTitle) SettingsSectionHeading(title, icon, television = true)
             val typography = androidx.tv.material3.MaterialTheme.typography
             androidx.tv.material3.MaterialTheme(
                 typography = typography.copy(bodySmall = typography.bodySmall.copy(fontSize = TvTokens.Type.Compact.sp, lineHeight = 18.sp))
@@ -116,10 +117,29 @@ internal fun PlayerSection(title:String,modifier:Modifier=Modifier,content:@Comp
         return
     }
     Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        PlayerSectionTitle(title)
+        SettingsSectionHeading(title, icon, television = false)
         Surface(color=MaterialTheme.colorScheme.surfaceContainer,shape=RoundedCornerShape(TvTokens.Shape.Panel.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
         }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeading(title: String, icon: ImageVector?, television: Boolean) {
+    if (!television && icon == null) {
+        PlayerSectionTitle(title)
+        return
+    }
+    val accent = if (television) androidx.tv.material3.MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (icon != null) Box(Modifier.size(if (television) 28.dp else 32.dp)
+            .background(accent.copy(alpha = .16f), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(17.dp), tint = accent)
+        }
+        val heading = Modifier.semantics { heading() }
+        if (television) androidx.tv.material3.Text(title, heading, fontSize = TvTokens.Type.Label.sp, fontWeight = FontWeight.SemiBold)
+        else Text(title, heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 

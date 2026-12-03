@@ -11,6 +11,9 @@ class Prefs(context:Context) {
     private val json=Json {ignoreUnknownKeys=true}
     private inline fun <reified T> decoded(key:String,default:T):T=runCatching {json.decodeFromString<T>(sp.getString(key,null) ?: return default)}.getOrDefault(default)
     private inline fun <reified T> put(key:String,value:T) {sp.edit {putString(key,json.encodeToString(value))}}
+    var advancedPlayerSettings: Boolean
+        get() = sp.getBoolean("advancedPlayerSettings", false)
+        set(value) { sp.edit { putBoolean("advancedPlayerSettings", value) } }
     var networkMediaPreviews:Boolean
         get()=sp.getBoolean("networkMediaPreviews",true)
         set(value) {sp.edit {putBoolean("networkMediaPreviews",value)}}

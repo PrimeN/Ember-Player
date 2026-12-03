@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Organize settings into illustrated topics, with less frequently used controls in Advanced functions. Split About into About, Legal and Updates pages.
+- Show settings directly in their categories with icon-labeled groups and an Advanced settings switch. Preview each playback layout before choosing it. Split About into About, Legal and Updates pages.
 - Make the shader profile editor more compact, add an OLED true-black theme and center the library shortcuts on TV.
 
 ## [1.0.2]

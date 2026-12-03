@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -25,7 +26,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import app.ember.tv.data.Prefs
 import app.ember.tv.ui.Focusable
+import app.ember.tv.ui.SwitchChip
 
 internal data class PlayerSettingsCategory(val id:String,@androidx.annotation.StringRes val label:Int,@androidx.annotation.StringRes val description:Int,val icon:ImageVector)
 internal val playerSettingsCategories=listOf(
@@ -61,8 +65,15 @@ internal fun PlayerNavigationRow(title:String,description:String,icon:ImageVecto
 
 @Composable
 internal fun PlayerSettingsBrowser(close:()->Unit,content:@Composable (String)->Unit) {
+    val context = LocalContext.current
+    val prefs = remember(context) { Prefs(context) }
+    var advanced by remember { mutableStateOf(prefs.advancedPlayerSettings) }
+    fun toggleAdvanced() {
+        advanced = !advanced
+        prefs.advancedPlayerSettings = advanced
+    }
     if (LocalPlayerTelevision.current) {
-        PlayerTvSettings(close, content)
+        PlayerTvSettings(close, advanced, ::toggleAdvanced, content)
         return
     }
     val uiResources=androidx.compose.ui.platform.LocalResources.current
@@ -76,8 +87,7 @@ internal fun PlayerSettingsBrowser(close:()->Unit,content:@Composable (String)->
     val sections = PlayerSettingsIndex.sections.filter { it.category == category }
     val selected = sections.firstOrNull { it.id == page }
     val results = remember(query, uiResources.configuration.locales.toLanguageTags()) { PlayerSettingsIndex.search(query, uiResources) }
-    val title = uiResources.getString(selected?.title ?: if (page == AdvancedSettingsPage) R.string.player_settings_advanced
-        else current?.label ?: R.string.ui_settings)
+    val title = uiResources.getString(selected?.title ?: current?.label ?: R.string.ui_settings)
     fun select(id: String) {
         category = id
         page = null
@@ -90,7 +100,7 @@ internal fun PlayerSettingsBrowser(close:()->Unit,content:@Composable (String)->
                 page = null
                 fromSearch = false
             }
-            page != null -> page = if (selected?.advanced == true) AdvancedSettingsPage else null
+            page != null -> page = null
             query.isNotEmpty() -> query = ""
             else -> close()
         }
@@ -133,19 +143,41 @@ internal fun PlayerSettingsBrowser(close:()->Unit,content:@Composable (String)->
                 key(category, page) {
                     LazyColumn(Modifier.weight(1f).testTag("settingsContent"), verticalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)) {
-                        if (selected != null) item(selected.id) { content(selected.id) }
-                        else {
-                            items(sections.filter { it.advanced == (page == AdvancedSettingsPage) }, key = { it.id }) { topic ->
-                                PlayerNavigationRow(uiResources.getString(topic.title), uiResources.getString(topic.summary), topic.icon) { page = topic.id }
-                            }
-                            if (page == null && sections.any { it.advanced }) item(AdvancedSettingsPage) {
-                                PlayerNavigationRow(uiResources.getString(R.string.player_settings_advanced),
-                                    uiResources.getString(R.string.player_settings_advanced_summary), Icons.Outlined.Tune) { page = AdvancedSettingsPage }
+                        if (selected != null) item(selected.id) { PlayerSettingsSection(selected, content = content) }
+                        else categorySettings(sections, advanced, ::toggleAdvanced, content) { topic ->
+                            PlayerNavigationRow(uiResources.getString(topic.title), uiResources.getString(topic.summary), topic.icon) {
+                                page = topic.id
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+internal val LocalSettingsSection = compositionLocalOf<PlayerSettingSection?> { null }
+
+internal fun LazyListScope.categorySettings(
+    sections: List<PlayerSettingSection>, expanded: Boolean, toggleAdvanced: () -> Unit,
+    content: @Composable (String) -> Unit, navigation: @Composable (PlayerSettingSection) -> Unit,
+) {
+    if (sections.any { it.advanced }) item(AdvancedSettingsKey) {
+        val resources = androidx.compose.ui.platform.LocalResources.current
+        val note = resources.getString(if (expanded) R.string.player_settings_every_option else R.string.player_settings_everyday_options)
+        CompositionLocalProvider(LocalTvSettingsTitle provides if (LocalPlayerTelevision.current) "" else null) {
+            SwitchChip(resources.getString(R.string.player_settings_advanced), expanded, note = note, onClick = toggleAdvanced)
+        }
+    }
+    items(sections.filter { expanded || !it.advanced }, key = { it.id }) { section ->
+        if (section.opensPage) navigation(section) else PlayerSettingsSection(section, content = content)
+    }
+}
+
+@Composable
+internal fun PlayerSettingsSection(section: PlayerSettingSection, tvTitle: String? = null, content: @Composable (String) -> Unit) {
+    val settingsTitle = if (LocalPlayerTelevision.current) tvTitle.orEmpty() else null
+    CompositionLocalProvider(LocalSettingsSection provides section, LocalTvSettingsTitle provides settingsTitle) {
+        content(section.id)
     }
 }
