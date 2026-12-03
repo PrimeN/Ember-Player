@@ -69,3 +69,7 @@ GitHub-distributed APKs can check the public Ember Player release feed once a da
 when you open the library. The updater contacts GitHub and sends the current app
 version in its user-agent. It sends no media, account credentials, or playback
 history. You can disable automatic checks under Settings → About → Updates.
+
+If you opt into beta updates, Ember Player reads the public GitHub Actions
+feed and downloads the selected archive through nightly.link. The download
+requires no GitHub sign-in.

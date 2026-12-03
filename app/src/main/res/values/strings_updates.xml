@@ -20,4 +20,9 @@
     <string name="player_update_confirm_install">Confirm the update in Android’s installer.</string>
     <string name="player_update_cancelled">Download cancelled.</string>
     <string name="player_update_download_failed">Could not download or verify this update. Try checking again.</string>
+    <string name="player_update_test_builds">Beta / test builds</string>
+    <string name="player_update_test_builds_off">Check signed beta builds from GitHub Actions. Stable releases are selected by default.</string>
+    <string name="player_update_test_builds_on">Beta downloads use nightly.link. Turning this off checks for newer stable releases.</string>
+    <string name="player_update_test_current">No newer signed beta build is available.</string>
+    <string name="player_update_no_test_build">No signed beta build is currently available.</string>
 </resources>

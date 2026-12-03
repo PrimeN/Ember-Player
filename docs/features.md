@@ -69,3 +69,10 @@ In GitHub builds, go to **Settings → About → Updates** to check for a newer
 stable release, read its release notes, and start the download. Android asks
 before installing the verified update. You can turn off the daily automatic
 check on the same screen. Google Play builds update through Play.
+
+GitHub builds also offer **Beta / test builds** under **Settings → About →
+Updates**. It checks successful signed Actions builds from the beta branch.
+The app verifies the archive checksum and the APK’s signing certificate before
+opening Android’s installer. Test artifacts expire after seven days and are
+downloaded through nightly.link. Turning the option off checks for the next
+installable stable release.

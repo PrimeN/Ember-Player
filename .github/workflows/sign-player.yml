@@ -9,6 +9,9 @@ on:
       include_bundle:
         required: true
         type: boolean
+      test_build:
+        type: number
+        default: 0
       artifact_name:
         required: true
         type: string
@@ -58,6 +61,7 @@ jobs:
       - name: Build the signed packages
         env:
           INCLUDE_BUNDLE: ${{ inputs.include_bundle }}
+          TEST_BUILD: ${{ inputs.test_build }}
           EMBER_KEYSTORE_PASSWORD: ${{ secrets.EMBER_KEYSTORE_PASSWORD }}
           EMBER_KEY_ALIAS: ${{ secrets.EMBER_KEY_ALIAS }}
           EMBER_KEY_PASSWORD: ${{ secrets.EMBER_KEY_PASSWORD }}
@@ -65,21 +69,35 @@ jobs:
           if [ "$INCLUDE_BUNDLE" = true ]; then
             ./gradlew --no-daemon --max-workers=2 -PuseMavenCentralMirror=true bundleRelease
           fi
-          ./gradlew --no-daemon --max-workers=2 -PuseMavenCentralMirror=true assembleRelease -PsplitApks=true -PgithubUpdater=true
+          test_flags=()
+          if [ "$TEST_BUILD" != 0 ]; then test_flags+=("-PplayerTestBuild=$TEST_BUILD"); fi
+          ./gradlew --no-daemon --max-workers=2 -PuseMavenCentralMirror=true assembleRelease -PsplitApks=true -PgithubUpdater=true "${test_flags[@]}"
       - name: Remove the temporary signing key
         if: always()
         run: rm -f -- "$RUNNER_TEMP/ember-player-release.p12"
       - name: Verify signing identity and prepare packages
+        id: prepare
         env:
           INCLUDE_BUNDLE: ${{ inputs.include_bundle }}
+          TEST_BUILD: ${{ inputs.test_build }}
         run: |
           flags=(--require-signed)
           if [ "$INCLUDE_BUNDLE" != true ]; then flags+=(--apk-only); fi
+          if [ "$TEST_BUILD" != 0 ]; then flags+=(--test-build "$TEST_BUILD"); fi
           python3 scripts/prepare-release.py "${flags[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ inputs.artifact_name }}
           path: dist/
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload OTA test build
+        if: inputs.test_build != 0
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ember-player-test-${{ steps.prepare.outputs.version }}-${{ steps.prepare.outputs.version_code }}
+          path: dist/ember-player-${{ steps.prepare.outputs.version }}.apk
           retention-days: 7
           if-no-files-found: error
           overwrite: true

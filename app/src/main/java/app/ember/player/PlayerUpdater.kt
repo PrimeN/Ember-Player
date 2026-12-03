@@ -28,10 +28,20 @@ import java.util.concurrent.TimeUnit
 
 class PlayerUpdateFileProvider : FileProvider()
 
-internal data class PlayerRelease(val version: String, val notes: String, val asset: HttpUrl, val bytes: Long, val sha256: String)
+internal data class PlayerRelease(
+    val version: String, val notes: String, val asset: HttpUrl, val bytes: Long, val sha256: String,
+    val testVersionCode: Long? = null, val archiveEntry: String? = null,
+) {
+    fun isNewer(installed: String, installedCode: Long): Boolean =
+        testVersionCode?.let { it > installedCode }
+            ?: (PlayerUpdater.newer(version, installed.substringBefore("-test.")) ||
+                (installed.startsWith("$version-test.") && version == installed.substringBefore("-test.")))
+
+    val isNewer get() = isNewer(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong())
+}
 
 internal object PlayerUpdater {
-    private const val repo = "PrimeN/Ember-Player"
+    internal const val repo = "PrimeN/Ember-Player"
     private const val apkMime = "application/vnd.android.package-archive"
     private const val maxBytes = 512L * 1024 * 1024
     private val versionPattern = Regex("""\d{1,9}\.\d{1,9}\.\d{1,9}""")
@@ -57,15 +67,32 @@ internal object PlayerUpdater {
         return installer != "com.android.vending"
     }
 
-    suspend fun latest(abis: List<String> = android.os.Build.SUPPORTED_ABIS.toList()): PlayerRelease? =
+    suspend fun latest(testBuilds: Boolean = false, abis: List<String> = Build.SUPPORTED_ABIS.toList()): PlayerRelease? =
         withContext(Dispatchers.IO) {
-            val url = "https://api.github.com/repos/$repo/releases/latest".toHttpUrl()
-            withResponse(client.newCall(request(url, "application/vnd.github+json"))) { reply ->
-                if (reply.code == 404) return@withResponse null
-                if (!reply.isSuccessful) throw IOException("Update service returned ${reply.code}")
-                parse(reply.body.boundedText(1024L * 1024), abis)
+            if (abis.none { it in setOf("arm64-v8a", "armeabi-v7a") }) return@withContext null
+            if (!testBuilds) {
+                val url = "https://api.github.com/repos/$repo/releases/latest".toHttpUrl()
+                return@withContext metadata(url)?.let { parse(it, abis) }
+            }
+            val runs = metadata(PlayerTestBuilds.runsUrl)?.let(PlayerTestBuilds::runs).orEmpty()
+            runs.mapNotNull { run ->
+                val url = "https://api.github.com/repos/$repo/actions/runs/${run.id}/artifacts?per_page=20".toHttpUrl()
+                metadata(url)?.let { PlayerTestBuilds.candidate(run, it) }
+            }.maxByOrNull { it.testVersionCode ?: 0L }
+        }
+
+    private suspend fun metadata(url: HttpUrl): String? = kotlinx.coroutines.coroutineScope {
+        withResponse(client.newCall(request(url, "application/vnd.github+json"))) { reply ->
+            when {
+                reply.code == 404 -> null
+                reply.isSuccessful -> reply.body.boundedText(1024L * 1024)
+                else -> throw IOException("Update service returned ${reply.code}")
             }
         }
+    }
+
+    internal fun digest(value: String?): String? = value?.takeIf { it.startsWith("sha256:") }
+        ?.removePrefix("sha256:")?.takeIf(digestPattern::matches)
 
     internal fun parse(payload: String, abis: List<String>): PlayerRelease? {
         val release = json.decodeFromString<Release>(payload)
@@ -77,8 +104,7 @@ internal object PlayerUpdater {
         val candidates = supported.map { "$base-$it.apk" } + "$base.apk"
         return candidates.firstNotNullOfOrNull { name ->
             val entry = release.assets.singleOrNull { it.name == name } ?: return@firstNotNullOfOrNull null
-            val digest = entry.digest?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
-                ?.takeIf(digestPattern::matches) ?: return@firstNotNullOfOrNull null
+            val digest = digest(entry.digest) ?: return@firstNotNullOfOrNull null
             if (entry.size !in 1..maxBytes) return@firstNotNullOfOrNull null
             PlayerRelease(version, release.body.orEmpty().take(12_000),
                 "https://github.com/$repo/releases/download/${release.tag_name}/$name".toHttpUrl(), entry.size, digest)
@@ -92,9 +118,13 @@ internal object PlayerUpdater {
         return difference.first.toInt() > difference.second.toInt()
     }
 
-    internal fun redirectAllowed(url: HttpUrl): Boolean = url.isHttps && url.port == 443 &&
+    private val releaseHosts = setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
+    private val actionsHosts = setOf("results-receiver.actions.githubusercontent.com", "pipelines.actions.githubusercontent.com")
+    private val actionsStorage = Regex("""productionresultssa\d+\.blob\.core\.windows\.net""")
+
+    internal fun redirectAllowed(url: HttpUrl, testBuild: Boolean = false): Boolean = url.isHttps && url.port == 443 &&
         url.username.isEmpty() && url.password.isEmpty() &&
-        url.host in setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
+        (url.host in releaseHosts || testBuild && (url.host in actionsHosts || actionsStorage.matches(url.host)))
 
     private fun request(url: HttpUrl, accept: String) = Request.Builder().url(url)
         .header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28")
@@ -107,9 +137,11 @@ internal object PlayerUpdater {
                 val verified = File(dir, "verified").apply { mkdirs() }
                 val apk = File(verified, "${release.sha256}.apk")
                 val partial = File(dir, "download.part")
+                val unpacked = File(dir, "unpacked.part")
+                val testBuild = release.archiveEntry != null
                 try {
-                    if (apk.isFile && apk.length() == release.bytes) {
-                        val digest = apk.inputStream().use { input ->
+                    if (apk.isFile && (testBuild || apk.length() == release.bytes)) {
+                        val matches = testBuild || apk.inputStream().use { input ->
                             val sha = MessageDigest.getInstance("SHA-256")
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
@@ -118,10 +150,9 @@ internal object PlayerUpdater {
                                 if (count < 0) break
                                 sha.update(buffer, 0, count)
                             }
-                            sha.digest().hex()
+                            sha.digest().hex() == release.sha256
                         }
-                        if (digest == release.sha256) {
-                            validateArchive(context, apk, release)
+                        if (matches && runCatching { validateArchive(context, apk, release) }.isSuccess) {
                             progress(1f)
                             return@withContext apk
                         }
@@ -132,9 +163,9 @@ internal object PlayerUpdater {
                     var size = 0L
                     var reported = -1
                     for (redirects in 0..3) {
-                        val next = withResponse(client.newCall(request(url, apkMime))) { reply ->
+                        val next = withResponse(client.newCall(request(url, if (testBuild) "application/zip" else apkMime))) { reply ->
                             if (reply.isRedirect) {
-                                return@withResponse reply.header("Location")?.let(url::resolve)?.takeIf(::redirectAllowed)
+                                return@withResponse reply.header("Location")?.let(url::resolve)?.takeIf { redirectAllowed(it, testBuild) }
                                     ?: throw IOException("Unexpected update redirect")
                             }
                             if (!reply.isSuccessful) throw IOException("Update download returned ${reply.code}")
@@ -163,8 +194,12 @@ internal object PlayerUpdater {
                         url = next
                     }
                     if (size != release.bytes || sha.digest().hex() != release.sha256) throw IOException("Update did not match the published checksum")
+                    val downloaded = release.archiveEntry?.let { entry ->
+                        PlayerTestBuilds.extract(partial, unpacked, entry)
+                        unpacked
+                    } ?: partial
                     // Android uses the .apk suffix when inspecting a local package archive.
-                    check(partial.renameTo(apk))
+                    check(downloaded.renameTo(apk))
                     try {
                         validateArchive(context, apk, release)
                         apk
@@ -174,6 +209,7 @@ internal object PlayerUpdater {
                     }
                 } finally {
                     partial.delete()
+                    unpacked.delete()
                 }
             }
         }
@@ -186,7 +222,8 @@ internal object PlayerUpdater {
         val signers = downloaded?.signingInfo?.apkContentsSigners
         val current = installed.signingInfo?.apkContentsSigners
         if (downloaded?.packageName != installed.packageName || downloaded.versionName != release.version ||
-            downloaded.longVersionCode <= installed.longVersionCode || signers.isNullOrEmpty() ||
+            downloaded.longVersionCode <= installed.longVersionCode ||
+            (release.testVersionCode != null && downloaded.longVersionCode != release.testVersionCode) || signers.isNullOrEmpty() ||
             current.isNullOrEmpty() || signers.toSet() != current.toSet()) throw IOException("Update package identity or signature did not match")
     }
 

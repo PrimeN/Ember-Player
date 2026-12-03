@@ -152,3 +152,9 @@ its signing job publishes universal, ARM64 and ARM32 APKs with checksums as an
 Actions artifact. The job uses the configured release certificate. Artifacts
 expire after seven days. Publishing a GitHub Release still requires a version
 tag or an explicit request through the release workflow.
+
+The beta workflow also uploads a single universal APK for in-app test updates.
+Its version name ends in `-test.<run number>`, and its Android version code is
+in the range reserved before the corresponding stable release. When preparing
+the next release, increase the source version code by 100,000 so the stable
+build can upgrade earlier test builds. Test artifacts never require a release tag.

@@ -223,6 +223,10 @@ android {
     packaging { jniLibs { pickFirsts += "lib/*/libc++_shared.so" } }
     compileSdk = 37
     val githubUpdater = providers.gradleProperty("githubUpdater").orNull == "true"
+    val testBuild = providers.gradleProperty("playerTestBuild").orNull?.let {
+        require(githubUpdater) { "Test builds must include the GitHub updater." }
+        requireNotNull(it.toIntOrNull()?.takeIf { number -> number in 1..99_999 }) { "Invalid Actions build number." }
+    }
     if (githubUpdater) sourceSets.getByName("release").apply {
         manifest.srcFile("src/githubUpdater/AndroidManifest.xml")
         res.srcDir("src/githubUpdater/res")
@@ -237,8 +241,17 @@ android {
         }
         minSdk = 29
         targetSdk = 36
-        versionCode = 1001
-        versionName = "1.0.1"
+        // Reserve the preceding 99,999 codes for test builds targeting this stable version.
+        versionCode = 100200000
+        versionName = "1.0.2"
+        if (testBuild != null) {
+            val stableCode = checkNotNull(versionCode)
+            require(stableCode >= 200_000 && stableCode % 100_000 == 0) {
+                "The stable version code must reserve a complete test build range."
+            }
+            versionCode = stableCode - 100_000 + testBuild
+            versionName = "$versionName-test.$testBuild"
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += if (includePerformanceTests) listOf(profileAbi) else listOf("arm64-v8a", "armeabi-v7a") }
     }

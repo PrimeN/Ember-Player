@@ -34,12 +34,18 @@ internal class PlayerUpdatePreferences(context: Context) {
         get() = prefs.getBoolean("automatic", true)
         set(value) { prefs.edit().putBoolean("automatic", value).apply() }
 
-    fun recordCheck() { prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply() }
+    var testBuilds: Boolean
+        get() = prefs.getBoolean("testBuilds", false)
+        set(value) { prefs.edit().putBoolean("testBuilds", value).apply() }
 
-    fun beginAutomaticCheck(): Boolean = synchronized(lock) {
-        val elapsed = System.currentTimeMillis() - prefs.getLong("lastCheck", 0L)
+    private fun timestampKey(test: Boolean) = if (test) "lastTestCheck" else "lastCheck"
+
+    fun recordCheck(test: Boolean) { prefs.edit().putLong(timestampKey(test), System.currentTimeMillis()).apply() }
+
+    fun beginAutomaticCheck(test: Boolean): Boolean = synchronized(lock) {
+        val elapsed = System.currentTimeMillis() - prefs.getLong(timestampKey(test), 0L)
         if (!automatic || elapsed in 0 until 24 * 3600_000L) return false
-        recordCheck()
+        recordCheck(test)
         true
     }
 
@@ -47,10 +53,13 @@ internal class PlayerUpdatePreferences(context: Context) {
 }
 
 internal suspend fun checkPlayerUpdateOnStart(context: Context) {
-    if (!PlayerUpdater.supported(context) || !PlayerUpdatePreferences(context).beginAutomaticCheck()) return
+    if (!PlayerUpdater.supported(context)) return
+    val prefs = PlayerUpdatePreferences(context)
+    val test = prefs.testBuilds
+    if (!prefs.beginAutomaticCheck(test)) return
     try {
-        val release = PlayerUpdater.latest()
-        if (release != null && PlayerUpdater.newer(release.version, BuildConfig.VERSION_NAME)) {
+        val release = PlayerUpdater.latest(test)
+        if (release?.isNewer == true && prefs.testBuilds == test && prefs.automatic) {
             Toast.makeText(context, context.getString(R.string.player_update_available_on_start, release.version), Toast.LENGTH_LONG).show()
         }
     } catch (e: CancellationException) {
@@ -64,6 +73,8 @@ internal class PlayerUpdatesViewModel(app: Application) : AndroidViewModel(app) 
     private val prefs = PlayerUpdatePreferences(app)
     private var operation: Job? = null
     var automatic by mutableStateOf(prefs.automatic)
+        private set
+    var testBuilds by mutableStateOf(prefs.testBuilds)
         private set
     var release by mutableStateOf<PlayerRelease?>(null)
         private set
@@ -79,17 +90,28 @@ internal class PlayerUpdatesViewModel(app: Application) : AndroidViewModel(app) 
         prefs.automatic = automatic
     }
 
+    fun toggleTestBuilds() {
+        if (operation?.isActive == true) return
+        testBuilds = !testBuilds
+        prefs.testBuilds = testBuilds
+        check()
+    }
+
     fun check() {
         if (operation?.isActive == true) return
+        val test = testBuilds
+        release = null
         checking = true
         message = R.string.player_update_checking
         operation = viewModelScope.launch {
             try {
-                val latest = PlayerUpdater.latest()
-                prefs.recordCheck()
-                release = latest?.takeIf { PlayerUpdater.newer(it.version, BuildConfig.VERSION_NAME) }
+                val latest = PlayerUpdater.latest(test)
+                prefs.recordCheck(test)
+                release = latest?.takeIf { it.isNewer }
                 message = when {
                     release != null -> 0
+                    test && latest != null -> R.string.player_update_test_current
+                    test -> R.string.player_update_no_test_build
                     latest != null -> R.string.player_update_current
                     else -> R.string.player_update_no_release
                 }
@@ -157,6 +179,8 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
             return@PlayerSection
         }
         val busy = state.checking || state.progress != null
+        SwitchChip(stringResource(R.string.player_update_test_builds), state.testBuilds, onClick = state::toggleTestBuilds)
+        Text(stringResource(if (state.testBuilds) R.string.player_update_test_builds_on else R.string.player_update_test_builds_off), color = Mute)
         SwitchChip(stringResource(R.string.player_update_automatic), state.automatic, onClick = state::toggleAutomatic)
         PlayerAction(stringResource(R.string.player_update_check), enabled = !busy, onClick = state::check)
         if (state.message != 0) Text(stringResource(state.message), color = Mute)

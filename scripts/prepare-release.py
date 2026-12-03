@@ -137,14 +137,20 @@ def signing_fingerprint(output):
     return match.group(1).lower() if match else None
 
 
-def prepare(root, require_signed=False, apk_only=False):
+def prepare(root, require_signed=False, apk_only=False, test_build=None):
     root = Path(root).resolve()
     version = expected_version(root)
+    if test_build is not None:
+        if not (require_signed and apk_only and 1 <= test_build <= 99_999):
+            raise ValueError('Test artifacts require signed APK-only preparation and a valid run number.')
+        version = f'{version}-test.{test_build}'
     output = root / 'app/build/outputs/apk/release'
     metadata = json.loads((output / 'output-metadata.json').read_text())
     elements = verify_elements(metadata, version)
     element = elements[None]
     expected_code = int(re.search(r'versionCode\s*=\s*(\d+)', (root / 'app/build.gradle.kts').read_text()).group(1))
+    if test_build is not None:
+        expected_code += test_build - 100_000
     if element['versionCode'] != expected_code:
         raise ValueError('The APK version code does not match the app source.')
     expected = (root / 'release-signing-certificate.sha256').read_text().strip().lower()
@@ -199,7 +205,7 @@ def prepare(root, require_signed=False, apk_only=False):
     (destination / 'release-metadata.json').write_text(json.dumps(record, indent=2) + '\n')
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
-            outputs.write(f'version={version}\nsigned={str(signed).lower()}\n')
+            outputs.write(f'version={version}\nversion_code={expected_code}\nsigned={str(signed).lower()}\n')
     print(f'Prepared {len(assets)} release packages; signed={signed}.')
     return record
 
@@ -208,5 +214,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--require-signed', action='store_true')
     parser.add_argument('--apk-only', action='store_true')
+    parser.add_argument('--test-build', type=int)
     args = parser.parse_args()
-    prepare(Path(__file__).resolve().parents[1], args.require_signed, args.apk_only)
+    prepare(Path(__file__).resolve().parents[1], args.require_signed, args.apk_only, args.test_build)

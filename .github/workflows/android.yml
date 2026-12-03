@@ -71,5 +71,6 @@ jobs:
     with:
       commit: ${{ github.sha }}
       include_bundle: false
+      test_build: ${{ github.ref == 'refs/heads/beta' && github.run_number || 0 }}
       artifact_name: Ember-Player-signed-APKs-${{ github.run_number }}
     secrets: inherit
