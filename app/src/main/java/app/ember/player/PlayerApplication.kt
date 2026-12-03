@@ -8,6 +8,7 @@ import kotlinx.coroutines.*
 
 class PlayerApplication:Application(),ImageLoaderFactory {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         androidx.media3.common.NuvioEngineConfig.set(
