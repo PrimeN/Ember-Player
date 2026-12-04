@@ -56,6 +56,7 @@ internal object CompatibilityPcmAudio {
     ) : Closeable {
         val url get() = "fd://${descriptor.fd}"
         val waitingForData get() = streaming?.waitingForData == true
+        fun interruptReadForSeek() { streaming?.interruptReadForSeek() }
         fun interrupt() { streaming?.abort() }
         override fun close() {
             interrupt()

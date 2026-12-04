@@ -36,6 +36,9 @@ object StreamHeaders {
         return out
     }
 
+    fun sharedWithStreamOrigin(name: String): Boolean =
+        name.equals("User-Agent", true) || name.equals("Referer", true) || name.equals("Origin", true)
+
     fun userAgent(headers: Map<String, String>): String? = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
     fun withoutUserAgent(headers: Map<String, String>): Map<String, String> = headers.filterKeys { !it.equals("User-Agent", true) }
 }

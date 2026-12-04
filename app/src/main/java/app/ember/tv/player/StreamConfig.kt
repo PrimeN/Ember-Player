@@ -1,6 +1,5 @@
 package app.ember.tv.player
 
-import android.app.ActivityManager
 import android.content.Context
 import kotlinx.serialization.Serializable
 
@@ -14,9 +13,9 @@ data class StreamConfig(
         forwardMiB=forwardMiB.coerceIn(8,512),rewindMiB=rewindMiB.coerceIn(0,128),aheadSeconds=aheadSeconds.coerceIn(10,600),
         refillSeconds=refillSeconds.coerceIn(1,30),readAheadSeconds=readAheadSeconds.coerceIn(0,300))
     companion object {
-        fun plan(config:PlaybackConfig,heap:Long,low:Boolean):StreamPlan {
+        fun plan(config:PlaybackConfig,ram:Long,low:Boolean):StreamPlan {
             val p=config.stream.normalized()
-            val budget=(minOf(192L,heap/(4*1024*1024)).coerceAtLeast(16)).toInt().coerceAtMost(if(low)24 else 192)
+            val budget=PlaybackBuffer.limitMiB(ram, low)
             val requested=if(p.custom)p.forwardMiB else when(config.buffer){"normal"->48;"huge"->160;else->96}
             val rewind=if(p.custom)p.rewindMiB else when(config.buffer){"normal"->8;"huge"->32;else->16}
             val total=(requested+rewind).coerceAtMost(budget)
@@ -27,8 +26,8 @@ data class StreamConfig(
                 if(p.custom)p.readAheadSeconds else 20,p.connectSeconds,p.readSeconds)
         }
         fun plan(context:Context,config:PlaybackConfig):StreamPlan {
-            val manager=context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            return plan(config, Runtime.getRuntime().maxMemory(), manager.isLowRamDevice)
+            val (ram, lowRam) = PlaybackBuffer.deviceRam(context)
+            return plan(config, ram, lowRam)
         }
     }
 }

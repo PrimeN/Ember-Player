@@ -69,7 +69,7 @@ internal object PlayerUpdateInstaller {
             val open = PendingIntent.getActivity(context, confirmation.sessionId, confirmation.intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val notification = Notification.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(R.drawable.ic_player_notification)
                 .setContentTitle(context.getString(R.string.player_update_open_installer))
                 .setContentText(context.getString(R.string.player_update_confirm_install))
                 .setContentIntent(open)

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Send playback identity headers to secondary CDN and audio origins while limiting credentials to the main stream origin.
+- Renew expired OpenSubtitles.com sessions and search local and shared videos by file fingerprint or cleaned filename.
+- Size native playback buffers from device RAM and let a new mpv seek interrupt a pending PCM read.
+- Use the Ember notification icon for update confirmations and explain when reminders are disabled.
+
 - Keep resume history when removable media is unavailable. Offer to select more videos or grant full access after Android grants selected-video access.
 - Scope custom stream headers to the stream origin and block HTTPS-to-HTTP redirects when custom headers are configured.
 - Report buffering while mpv waits for decoded MPEG-H or IAMF audio. Use native Media3 buffer allocations and base session limits on the device memory class.

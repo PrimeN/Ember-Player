@@ -45,7 +45,7 @@ class SubtitleHashTransportTest {
             assertTrue(s.received.all {it["user-agent"]=="EmberPlayer/${BuildConfig.VERSION_NAME}"})
         }
     }
-    @Test fun streamHeadersReachBothRangesButStayOnTheirOriginAfterARedirect()=runBlocking {
+    @Test fun hashRangesKeepPlaybackHeadersAndDropCredentialsAfterARedirect()=runBlocking {
         val headers=mapOf("User-Agent" to "Provider/1", "Authorization" to "Bearer fixture", "Referer" to "https://media.example/", "Range" to "bytes=1-2")
         Server {c,from,to->response(c,from,to,ByteArray(65536))}.use {target->
             assertNotNull(Subtitles.movieHash(target.url,headers))
@@ -56,7 +56,7 @@ class SubtitleHashTransportTest {
                 assertNotNull(Subtitles.movieHash(origin.url,headers))
                 assertTrue(origin.received.all {it["authorization"]=="Bearer fixture"})
                 assertEquals(2,target.received.size)
-                assertTrue(target.received.all {it["authorization"]==null&&it["referer"]==null&&it["user-agent"]=="Provider/1"})
+                assertTrue(target.received.all {it["authorization"]==null&&it["referer"]=="https://media.example/"&&it["user-agent"]=="Provider/1"})
             }
         }
     }

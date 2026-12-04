@@ -24,6 +24,7 @@ internal class GrowingPcmFile(
     private var available = 0L
     private var complete = false
     private var failed = false
+    private var seekGeneration = 0L
     @Volatile var waitingForData = false
         private set
     @Volatile var aborted = false
@@ -55,6 +56,11 @@ internal class GrowingPcmFile(
         changed.signalAll()
     }
 
+    fun interruptReadForSeek() = lock.withLock {
+        seekGeneration++
+        changed.signalAll()
+    }
+
     fun abort() = lock.withLock {
         aborted = true
         changed.signalAll()
@@ -66,24 +72,28 @@ internal class GrowingPcmFile(
         val wanted = minOf(size.toLong(), (this.size - offset).coerceAtLeast(0L)).toInt()
         if (wanted <= 0) return@withLock 0
         val end = offset + wanted
+        val readGeneration = seekGeneration
         if (available < end && !failed && !aborted) {
             waitingForData = true
             try {
                 onWaitChanged()
-                while (available < end && !failed && !aborted) changed.await()
+                while (available < end && !failed && !aborted && readGeneration == seekGeneration) changed.await()
             } finally {
                 waitingForData = false
                 onWaitChanged()
             }
         }
-        if (aborted || available < end) throw ErrnoException("read PCM", OsConstants.EIO)
+        if (aborted || failed && available < end) throw ErrnoException("read PCM", OsConstants.EIO)
+        // A queued seek supersedes this read. Return the decoded bytes without blocking AVIO.
+        val count = minOf(wanted.toLong(), (available - offset).coerceAtLeast(0L)).toInt()
+        if (count == 0) return@withLock 0
         try {
             file.seek(offset)
-            file.readFully(data, 0, wanted)
+            file.readFully(data, 0, count)
         } catch (failure: IOException) {
             throw ErrnoException("read PCM", OsConstants.EIO, failure)
         }
-        wanted
+        count
     }
 
     override fun onRelease() {

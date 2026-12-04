@@ -63,13 +63,12 @@ internal object PlaybackHttp {
         headers: Map<String, String> = emptyMap(),
         onlyFor: String? = null,
     ): OkHttpDataSource.Factory {
-        val userAgent = StreamHeaders.userAgent(headers)
-        val custom = StreamHeaders.withoutUserAgent(headers)
+        val custom = StreamHeaders.clean(headers.toList())
         val client = base.newBuilder()
             .cookieJar(cookieJar())
             .connectTimeout(connectSeconds.toLong(), TimeUnit.SECONDS)
             .readTimeout(readSeconds.toLong(), TimeUnit.SECONDS)
-        if (custom.isNotEmpty() || userAgent != null) {
+        if (custom.isNotEmpty()) {
             val originForFactory = AtomicReference(onlyFor?.toHttpUrlOrNull())
             client.addInterceptor { chain ->
                 val request = chain.request()
@@ -81,12 +80,12 @@ internal object PlaybackHttp {
                 val request = chain.request()
                 val url = request.url
                 val origin = request.tag(HeaderOrigin::class.java)?.url
-                val scoped = if (origin != null && url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port) {
-                    request.newBuilder().apply {
-                        for ((name, value) in custom) header(name, value)
-                        if (userAgent != null) header("User-Agent", userAgent)
-                    }.build()
-                } else request
+                val sameOrigin = origin != null && url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
+                val scoped = request.newBuilder().apply {
+                    for ((name, value) in custom) {
+                        if (sameOrigin || StreamHeaders.sharedWithStreamOrigin(name)) header(name, value)
+                    }
+                }.build()
                 val response = chain.proceed(scoped)
                 val redirect = response.header("Location")?.let(url::resolve)
                 if (response.isRedirect && url.isHttps && redirect?.scheme == "http") {

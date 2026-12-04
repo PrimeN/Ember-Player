@@ -49,4 +49,26 @@ class GrowingPcmFileTest {
             file.delete()
         }
     }
+    @Test fun seekingInterruptsAReadAndLeavesDecodedAudioReadable() {
+        val file = File.createTempFile("ember-proxy-seek", ".wav")
+        file.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
+        val waiting = CountDownLatch(1)
+        val reader = GrowingPcmFile(RandomAccessFile(file, "r"), 16) { waiting.countDown() }
+        val thread = Executors.newSingleThreadExecutor()
+        try {
+            reader.advance(8)
+            val pending = thread.submit<Int> { reader.onRead(6, 4, ByteArray(4)) }
+            assertTrue(waiting.await(2, TimeUnit.SECONDS))
+            reader.interruptReadForSeek()
+            assertEquals(2, pending.get(2, TimeUnit.SECONDS))
+            assertFalse(reader.waitingForData)
+            val decoded = ByteArray(4)
+            assertEquals(4, reader.onRead(0, decoded.size, decoded))
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4), decoded)
+        } finally {
+            reader.onRelease()
+            thread.shutdownNow()
+            file.delete()
+        }
+    }
 }

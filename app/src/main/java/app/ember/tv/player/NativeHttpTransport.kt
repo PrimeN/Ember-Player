@@ -2,6 +2,7 @@ package app.ember.tv.player
 
 import androidx.media3.common.MimeTypes
 import app.ember.tv.data.Net
+import app.ember.tv.data.StreamHeaders
 import app.ember.tv.data.SubtitleFiles
 import okhttp3.*
 import okio.buffer
@@ -54,7 +55,7 @@ internal class NativeHttpTransport(private val headers:Map<String,String>,origin
         repeat(6) {
             check(!closed)
             val request=Request.Builder().url(url).header("Cache-Control","no-store").apply {
-                headers.forEach {(k,v)->if(origin(url) in authOrigins||k.equals("User-Agent",true))header(k,v)}
+                headers.forEach {(k,v)->if(origin(url) in authOrigins||StreamHeaders.sharedWithStreamOrigin(k))header(k,v)}
                 if(head)head()
                 if(range!=null)header("Range",range)
             }.build()

@@ -1,5 +1,10 @@
 package app.ember.tv.data
 
+import android.content.Context
+import android.content.res.AssetFileDescriptor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.system.Os
 import app.ember.tv.data.Http
 import app.ember.tv.data.arr
 import app.ember.tv.data.bool
@@ -23,6 +28,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.File
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -179,6 +185,7 @@ object Subtitles {
     // ---- OpenSubtitles file hash ----
 
     private val http = Net.client(10, 15).newBuilder().cache(null).build()
+    private const val HASH_CHUNK = 65_536
     private val hashHttp by lazy {http.newBuilder().followRedirects(false).followSslRedirects(false).build()}
 
     /**
@@ -187,7 +194,7 @@ object Subtitles {
      * allow ranges. Returns the hash and the file size.
      */
     suspend fun movieHash(url: String,headers:Map<String,String> = emptyMap()): Pair<String, Long>? = kotlinx.coroutines.coroutineScope {
-        val chunk = 65536L
+        val chunk = HASH_CHUNK.toLong()
         val original=runCatching {url.toHttpUrl()}.getOrNull() ?: return@coroutineScope null
         val supplied=StreamHeaders.clean(headers.toList())
         suspend fun range(from: Long, to: Long, expectedSize: Long? = null): Pair<ByteArray, Long>? {
@@ -196,7 +203,7 @@ object Subtitles {
                 require(address.username.isEmpty()&&address.password.isEmpty())
                 val sameOrigin=address.scheme==original.scheme&&address.host==original.host&&address.port==original.port
                 val request=Request.Builder().url(address).header("User-Agent",StreamHeaders.userAgent(supplied) ?: HttpIdentity.userAgent).apply {
-                    supplied.forEach {(name,value)->if(sameOrigin||name.equals("User-Agent",true))header(name,value)}
+                    supplied.forEach {(name,value)->if(sameOrigin||StreamHeaders.sharedWithStreamOrigin(name))header(name,value)}
                     header("Range","bytes=$from-$to")
                 }.build()
                 var next:okhttp3.HttpUrl?=null
@@ -229,14 +236,52 @@ object Subtitles {
             val head = range(0, chunk - 1) ?: return@coroutineScope null
             val size = head.second
             val tail = range(size - chunk, size - 1, size) ?: return@coroutineScope null
-            var hash = size
-            for (b in listOf(head.first, tail.first)) {
-                val buf = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
-                while (buf.remaining() >= 8) hash += buf.long
-            }
-            String.format("%016x", hash) to size
+            fingerprint(size, head.first, tail.first)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { null }
+    }
+
+    /** Hash the readable extent of a seekable file or provider descriptor. Pipes have no size. */
+    suspend fun movieHash(context: Context, uri: Uri): Pair<String, Long>? = withContext(Dispatchers.IO) {
+        try {
+            val descriptor = when (uri.scheme) {
+                "content" -> context.contentResolver.openAssetFileDescriptor(uri, "r")
+                "file" -> uri.path?.let {
+                    AssetFileDescriptor(ParcelFileDescriptor.open(File(it), ParcelFileDescriptor.MODE_READ_ONLY), 0,
+                        AssetFileDescriptor.UNKNOWN_LENGTH)
+                }
+                else -> null
+            } ?: return@withContext null
+            descriptor.use { asset ->
+                val size = asset.length
+                val start = asset.startOffset
+                if (size < 2L * HASH_CHUNK || start < 0 || size > Long.MAX_VALUE - start) return@use null
+                fun chunk(offset: Long): ByteArray? {
+                    val bytes = ByteArray(HASH_CHUNK)
+                    var read = 0
+                    while (read < bytes.size) {
+                        ensureActive()
+                        val count = Os.pread(asset.fileDescriptor, bytes, read, bytes.size - read, start + offset + read)
+                        if (count <= 0) return null
+                        read += count
+                    }
+                    return bytes
+                }
+                val first = chunk(0) ?: return@use null
+                val last = chunk(size - HASH_CHUNK) ?: return@use null
+                fingerprint(size, first, last)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+
+    private fun fingerprint(size: Long, first: ByteArray, last: ByteArray): Pair<String, Long> {
+        var hash = size
+        for (chunk in listOf(first, last)) {
+            val buffer = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
+            while (buffer.hasRemaining()) hash += buffer.long
+        }
+        return java.lang.Long.toHexString(hash).padStart(16, '0') to size
     }
 
     // ---- search ----
@@ -287,46 +332,69 @@ object Subtitles {
     // ---- OpenSubtitles.com ----
 
     private const val OS = "https://api.opensubtitles.com/api/v1"
-    @Volatile private var osToken: String? = null
-    @Volatile private var osTokenUser: String? = null
+    private val osSession = OpenSubtitlesSession()
 
-    private fun osHeaders(): Map<String, String> = buildMap {
-        put("Api-Key", ApiKeys.get("OPENSUBTITLES_API_KEY"))
-        put("User-Agent", app.ember.tv.data.HttpIdentity.userAgent)
-        put("Accept", "application/json")
-        osToken?.let { put("Authorization", "Bearer $it") }
+    private suspend fun <T> withOpenSubtitles(send: suspend (Map<String, String>) -> T): T {
+        val apiKey = ApiKeys.get("OPENSUBTITLES_API_KEY")
+        val user = ApiKeys.get("OPENSUBTITLES_USERNAME")
+        val password = ApiKeys.get("OPENSUBTITLES_PASSWORD")
+        val commonHeaders = mapOf("Api-Key" to apiKey, "User-Agent" to HttpIdentity.userAgent, "Accept" to "application/json")
+        return osSession.request(user, password, apiKey, login = {
+            val body = buildJsonObject { put("username", user); put("password", password) }
+            Http.privatePost("$OS/login", body, commonHeaders).str("token")
+        }) { token -> send(if (token == null) commonHeaders else commonHeaders + ("Authorization" to "Bearer $token")) }
     }
 
-    /** Logs in when a username and password are set; a login raises the daily download limit. */
-    private suspend fun osLogin() {
-        val user = ApiKeys.get("OPENSUBTITLES_USERNAME")
-        val pass = ApiKeys.get("OPENSUBTITLES_PASSWORD")
-        if (user.isBlank() || pass.isBlank()) return
-        if (osToken != null && osTokenUser == user) return
-        val body = buildJsonObject {
-            put("username", user)
-            put("password", pass)
-        }
-        Http.post("$OS/login", body, osHeaders()).str("token")?.let {
-            osToken = it
-            osTokenUser = user
-        }
+    internal fun openSubsTitle(release: String?): String? {
+        val filename = release.orEmpty().substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("""\.(mkv|mp4|m4v|avi|mov|webm|ts|m2ts|mpg|mpeg|wmv|flv|vob|ogv)$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""[._]+"""), " ").trim()
+        val releaseSuffix = Regex("""\s+(?:[12]\d{3}(?=\s|$)|(?:480|576|720|1080|1440|2160|4320)[pi]\b|4k\b|blu\s*ray\b|web[- ]?(?:dl|rip)\b|remux\b|[xh]26[45]\b|hevc\b)""", RegexOption.IGNORE_CASE)
+        val cleaned = releaseSuffix.find(filename)?.range?.first?.let(filename::take) ?: filename
+        return cleaned.trim(' ', '-', '[', '(').replace(Regex("""\s+"""), " ").take(160).takeIf { it.isNotBlank() }
     }
 
     private suspend fun openSubsCom(q: Query, langs: List<String>): List<SubtitleCandidate> {
-        val imdb = q.imdb?.removePrefix("tt")?.trimStart('0') ?: return emptyList()
-        val params = buildList {
-            add("languages=" + langs.map { it.lowercase() }.sorted().joinToString(","))
-            if (q.hash != null) add("moviehash=${q.hash}")
-            if (!q.movie && q.season != null && q.episode != null) {
-                add("parent_imdb_id=$imdb")
-                add("season_number=${q.season}")
-                add("episode_number=${q.episode}")
-            } else {
-                add("imdb_id=$imdb")
+        val requests = openSubsSearchUrls(q, langs)
+        if (requests.isEmpty()) return emptyList()
+        return withOpenSubtitles { headers ->
+            val results = try { searchOpenSubs(requests.first(), headers) }
+            catch (e: HttpException) {
+                if (requests.size == 1 || e.code !in setOf(400, 404)) throw e
+                emptyList()
             }
-        }.sorted()
-        val j = Http.get("$OS/subtitles?" + params.joinToString("&"), osHeaders())
+            if (requests.size == 1 || langs.all { lang -> results.any { it.hashMatch && it.lang == lang } }) results
+            else {
+                val fallback = try { searchOpenSubs(requests.last(), headers) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: HttpException) { if (e.code == 401 || results.isEmpty()) throw e else emptyList() }
+                (results + fallback).distinctBy { it.fileId }
+            }
+        }
+    }
+
+    internal fun openSubsSearchUrls(q: Query, langs: List<String>): List<String> {
+        val imdb = q.imdb?.removePrefix("tt")?.trimStart('0')?.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+        val hash = q.hash?.takeIf { it.matches(Regex("[A-Fa-f0-9]{16}")) }
+        val base = "$OS/subtitles".toHttpUrl().newBuilder()
+            .addQueryParameter("languages", langs.map { it.lowercase() }.sorted().joinToString(","))
+        if (!q.movie && q.season != null && q.episode != null) {
+            base.addQueryParameter("season_number", q.season.toString()).addQueryParameter("episode_number", q.episode.toString())
+        }
+        if (imdb != null) {
+            base.addQueryParameter(if (!q.movie && q.season != null && q.episode != null) "parent_imdb_id" else "imdb_id", imdb)
+            hash?.let { base.addQueryParameter("moviehash", it) }
+            return listOf(base.build().toString())
+        }
+        val search = base.build()
+        return listOfNotNull(
+            hash?.let { search.newBuilder().addQueryParameter("moviehash", it).build().toString() },
+            openSubsTitle(q.release)?.let { search.newBuilder().addQueryParameter("query", it).build().toString() },
+        )
+    }
+
+    private suspend fun searchOpenSubs(url: String, headers: Map<String, String>): List<SubtitleCandidate> {
+        val j = Http.privateGet(url, headers)
         return j.arr("data").list().mapNotNull { d ->
             val a = d.obj("attributes")
             val file = a.arr("files").list().firstOrNull() ?: return@mapNotNull null
@@ -438,12 +506,11 @@ object Subtitles {
     }
 
     private suspend fun resolveOpenSubsCom(fileId: Long): String? {
-        osLogin()
         val body = buildJsonObject {
             put("file_id", fileId)
             put("sub_format", "srt")
         }
-        return Http.post("$OS/download", body, osHeaders()).str("link")
+        return withOpenSubtitles { Http.privatePost("$OS/download", body, it).str("link") }
     }
 
     /** UTF-8 when the file is valid UTF-8; otherwise the usual Windows code page for the language. */

@@ -148,15 +148,19 @@ class LauncherPlaybackIntegrationTest {
         }
     }
 
-    @Test fun providerHeadersReachTheRedirectingEndpointButStayOffTheOtherOrigin() {
+    @Test fun redirectsKeepPlaybackHeadersButDropCredentialsOffOrigin() {
         val origCookie = AtomicReference<String?>()
         val redirectCookie = AtomicReference<String?>()
         val redirectReferer = AtomicReference<String?>()
+        val redirectAgent = AtomicReference<String?>()
+        val redirectOrigin = AtomicReference<String?>()
         val origin = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val cdn = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         cdn.createContext("/opaque") { request ->
             redirectCookie.set(request.requestHeaders.getFirst("Cookie"))
             redirectReferer.set(request.requestHeaders.getFirst("Referer"))
+            redirectAgent.set(request.requestHeaders.getFirst("User-Agent"))
+            redirectOrigin.set(request.requestHeaders.getFirst("Origin"))
             val body = "#EXTM3U\n#EXT-X-ENDLIST\n".toByteArray()
             request.responseHeaders.add("Content-Type", "application/x-mpegURL")
             request.sendResponseHeaders(200, body.size.toLong())
@@ -175,13 +179,15 @@ class LauncherPlaybackIntegrationTest {
         val url = "http://127.0.0.1:${origin.address.port}/watch?access=opaque%2Fkey"
         val hint = AdaptiveManifestHint(Uri.parse(url))
         val data = hint.wrap(PlaybackHttp.factory(5, 5, mapOf("Cookie" to "session=example",
-            "Referer" to "https://private.example/"), onlyFor = url)).createDataSource()
+            "Referer" to "https://private.example/", "User-Agent" to "Stream agent", "Origin" to "https://private.example"), onlyFor = url)).createDataSource()
         try {
             assertTrue(data.open(DataSpec(Uri.parse(url))) > 0)
             assertEquals(MimeTypes.APPLICATION_M3U8, hint.mimeType)
             assertEquals("session=example", origCookie.get())
             assertNull(redirectCookie.get())
-            assertNull(redirectReferer.get())
+            assertEquals("https://private.example/", redirectReferer.get())
+            assertEquals("Stream agent", redirectAgent.get())
+            assertEquals("https://private.example", redirectOrigin.get())
         } finally {
             data.close()
             origin.stop(0)
@@ -192,9 +198,11 @@ class LauncherPlaybackIntegrationTest {
     @Test fun manualStreamHeadersStayOnTheOriginalOriginAcrossRedirects() {
         val sameOriginKey = AtomicReference<String?>()
         val redirectedKey = AtomicReference<String?>()
+        val targetAgent = AtomicReference<String?>()
         val target = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         target.createContext("/media") { exchange ->
             redirectedKey.set(exchange.requestHeaders.getFirst("X-Stream-Key"))
+            targetAgent.set(exchange.requestHeaders.getFirst("User-Agent"))
             exchange.sendResponseHeaders(200, 1)
             exchange.responseBody.use { it.write(1) }
         }
@@ -212,7 +220,7 @@ class LauncherPlaybackIntegrationTest {
             exchange.close()
         }
         source.start()
-        val factory = PlaybackHttp.factory(5, 5, mapOf("X-Stream-Key" to "test-key"))
+        val factory = PlaybackHttp.factory(5, 5, mapOf("X-Stream-Key" to "test-key", "User-Agent" to "Signed stream"))
         val dataSource = factory.createDataSource()
         try {
             assertEquals(1L, dataSource.open(DataSpec(Uri.parse("http://127.0.0.1:${source.address.port}/start"))))
@@ -222,6 +230,7 @@ class LauncherPlaybackIntegrationTest {
             try {
                 assertEquals(1L, segment.open(DataSpec(Uri.parse("http://127.0.0.1:${target.address.port}/media"))))
                 assertNull(redirectedKey.get())
+                assertEquals("Signed stream", targetAgent.get())
             } finally {
                 segment.close()
             }

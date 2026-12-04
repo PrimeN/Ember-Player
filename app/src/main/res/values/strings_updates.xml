@@ -17,6 +17,7 @@
     <string name="player_update_allow_installs">Allow Ember Player to install apps in Android Settings, then choose Download and install again.</string>
     <string name="player_update_installer_unavailable">Android could not open the installer. Check the device’s installation settings.</string>
     <string name="player_update_downloading">Downloading and verifying the update…</string>
+    <string name="player_update_reminders_disabled">Allow notifications to get an installation reminder when Ember Player is in the background.</string>
     <string name="player_update_confirm_install">Confirm the update in Android’s installer.</string>
     <string name="player_update_cancelled">Download cancelled.</string>
     <string name="player_update_download_failed">Could not download or verify this update. Try checking again.</string>

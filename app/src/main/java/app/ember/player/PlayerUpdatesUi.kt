@@ -189,7 +189,9 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
     var launchedConfirmation by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(-1) }
     var confirmationUnavailable by remember(confirmation?.sessionId) { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var remindersAllowed by remember { mutableStateOf(androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        remindersAllowed = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
         state.install(context)
     }
     fun openConfirmation() {
@@ -199,6 +201,7 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
     }
     LaunchedEffect(confirmation?.sessionId, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            remindersAllowed = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
             if (confirmation != null && confirmation.sessionId != launchedConfirmation) {
                 launchedConfirmation = confirmation.sessionId
                 openConfirmation()
@@ -211,6 +214,7 @@ internal fun PlayerUpdatesSettings(state: PlayerUpdatesViewModel) {
             Text(stringResource(if (BuildConfig.DEBUG) R.string.player_update_debug else R.string.player_update_store), color = Mute)
             return@PlayerSection
         }
+        if (!remindersAllowed) Text(stringResource(R.string.player_update_reminders_disabled), color = Mute)
         val busy = state.checking || state.progress != null || install is PlayerUpdateInstaller.State.Installing || confirmation != null
         SwitchChip(stringResource(R.string.player_update_test_builds), state.testBuilds, onClick = state::toggleTestBuilds)
         Text(stringResource(if (state.testBuilds) R.string.player_update_test_builds_on else R.string.player_update_test_builds_off), color = Mute)

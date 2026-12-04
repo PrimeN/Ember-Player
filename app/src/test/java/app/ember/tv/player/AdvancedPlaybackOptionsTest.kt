@@ -12,7 +12,10 @@ class AdvancedPlaybackOptionsTest {
         val low=StreamConfig.plan(config,64L*1024*1024,true)
         assertTrue(low.forwardMiB>=8);assertTrue(low.totalBytes<=16*1024*1024)
         val high=StreamConfig.plan(config,4L*1024*1024*1024,false)
-        assertTrue(high.totalBytes<=192*1024*1024);assertTrue(high.rewindMiB<=high.forwardMiB)
+        assertEquals(640 * 1024 * 1024, high.totalBytes)
+        assertTrue(high.rewindMiB <= high.forwardMiB)
+        assertEquals(200 * 1024 * 1024, StreamConfig.plan(config, 2L * 1024 * 1024 * 1024, false).totalBytes)
+        assertEquals(64 * 1024 * 1024, StreamConfig.plan(config, 2L * 1024 * 1024 * 1024, true).totalBytes)
         assertTrue(StreamConfig.plan(config.copy(stream=config.stream.copy(forwardMiB=8)),128L*1024*1024,true).forwardMiB>=8)
     }
     @Test fun presetsAndCustomTimesHaveBoundedNativeOptions() {

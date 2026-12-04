@@ -178,8 +178,17 @@ internal class SubtitleController(
         autoSelect()
         searchJob = activity.lifecycleScope.launch {
             // Use an existing file hash when available to avoid unnecessary range reads.
-            val hashed: Pair<String, Long?>? = if (!config.hashMatch || !anyProvider) null
-                else query.hash?.let { it to query.size } ?: if (url.startsWith("http")) kotlinx.coroutines.withTimeoutOrNull(5000) { Subtitles.movieHash(url,headers) } else null
+            val usesHash = (config.stremioOpenSubs && query.stremioId != null) ||
+                (config.openSubsCom && app.ember.tv.data.ApiKeys.get("OPENSUBTITLES_API_KEY").isNotBlank())
+            val hashed: Pair<String, Long?>? = if (!config.hashMatch || !usesHash) null
+                else query.hash?.let { it to query.size } ?: kotlinx.coroutines.withTimeoutOrNull(5000) {
+                    val uri = android.net.Uri.parse(url)
+                    when (uri.scheme?.lowercase(java.util.Locale.ROOT)) {
+                        "http", "https" -> Subtitles.movieHash(url, headers)
+                        "content", "file" -> Subtitles.movieHash(activity, uri)
+                        else -> null
+                    }
+                }
             val found = if (anyProvider) Subtitles.search(query.copy(hash = hashed?.first, size = hashed?.second), config) { batch ->
                 candidates=Subtitles.rank((candidates+batch).distinctBy { it.url ?: it.fileId.toString() },config,release,player()?.videoFormat?.frameRate?.takeIf { it>0 })
                 searched=true;onChange();autoSelect()

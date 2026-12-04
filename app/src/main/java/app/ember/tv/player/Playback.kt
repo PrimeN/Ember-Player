@@ -429,8 +429,8 @@ object Playback {
 
     fun loadControl(c: PlaybackConfig, context: Context, read: () -> PlaybackConfig = { c }): androidx.media3.exoplayer.LoadControl =
         ReloadableLoadControl(c, read, presetBudget = { preset ->
-            val manager = context.getSystemService(android.app.ActivityManager::class.java)
-            PlaybackBuffer.bytes(preset, Runtime.getRuntime().maxMemory(), manager.isLowRamDevice).toLong()
+            val (ram, lowRam) = PlaybackBuffer.deviceRam(context)
+            PlaybackBuffer.bytes(preset, ram, lowRam).toLong()
         }) { StreamConfig.plan(context, it) }
 
     // ---- audio track choice ----

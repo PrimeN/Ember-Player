@@ -169,10 +169,7 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
             option("load-unsafe-playlists","no");option("access-references","no")
             option("tls-verify","yes");option("tls-ca-file",caFile().absolutePath)
             option("keep-open","yes");option("idle","yes");option("cache","yes")
-            // #309: custom buffering replaces the defaults; the read time limit always applies.
-            if(config.stream.custom)StreamConfig.plan(context,config).nativeOptions().forEach {(key,value)->option(key,value)}
-            else {option("demuxer-max-bytes",(48L*1024*1024).toString());option("demuxer-max-back-bytes",(16L*1024*1024).toString())
-                option("network-timeout",config.stream.normalized().readSeconds.toString())}
+            StreamConfig.plan(context, config).nativeOptions().forEach { (key, value) -> option(key, value) }
             option("audio-pitch-correction","yes");option("volume-max","400")
             if(source.audioLanguages.isNotEmpty())option("alang",source.audioLanguages.joinToString(","))
             if(source.subtitleLanguages.isNotEmpty())option("slang",source.subtitleLanguages.joinToString(","))
@@ -208,7 +205,7 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
         } catch(e:Throwable) {transport?.close();native.destroy();throw e}
     }
     private fun createTransport(timing: StreamConfig): NativeHttpTransport = NativeHttpTransport(
-        source.headers, source.urls + listOfNotNull(source.audio), timing = timing,
+        source.headers, source.urls.take(1), timing = timing,
         manifestTypes = source.mimeType?.let { mapOf(source.urls.first() to it) }.orEmpty(),
     )
 
@@ -687,7 +684,16 @@ internal class MpvPlayer(private val context: Context, val source: EngineSource,
         } else if(index!=partIndex)load(index,target) else if (loading) {
             pendingSeek = target
             position = target
-        } else {pendingSeek=target;waitingSeek=true;command(arrayOf("seek",((target-prefix(index)).coerceAtLeast(0)/1000.0).toString(),SeekPreference.flags(if(navigationSeek) "fast" else "precise",false)));position=target;status=Player.STATE_READY;setBoolean("pause",!wanted||focusPaused)}
+        } else {
+            pendingSeek = target
+            waitingSeek = true
+            command(arrayOf("seek", ((target - prefix(index)).coerceAtLeast(0) / 1000.0).toString(),
+                SeekPreference.flags(if (navigationSeek) "fast" else "precise", false)))
+            pcmAudio?.interruptReadForSeek()
+            position = target
+            status = Player.STATE_READY
+            setBoolean("pause", !wanted || focusPaused)
+        }
         return done()
     }
     override fun handleSetTrackSelectionParameters(trackSelectionParameters:TrackSelectionParameters):ListenableFuture<*> {parameters=trackSelectionParameters;applyTracks(parameters);refreshTracks();return done()}
